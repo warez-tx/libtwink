@@ -23,4 +23,21 @@ static inline uint64_t twink_next_deadline(uint64_t deadline, uint64_t now) {
     return deadline + TWINK_TICK_NS;
 }
 
+/* Exact PCM frame count for VBlank index `tick` (matches cabinet_clock.h). */
+static inline unsigned twink_pcm_frames(uint64_t tick) {
+    uint64_t phase = (tick % TWINK_VBLANK_NUM) * TWINK_AUDIO_RATE * TWINK_VBLANK_DEN;
+    return (unsigned)((phase + TWINK_AUDIO_RATE * TWINK_VBLANK_DEN) / TWINK_VBLANK_NUM
+                      - phase / TWINK_VBLANK_NUM);
+}
+
+static inline uint64_t twink_ticks_ms(uint64_t ms) {
+    return ms * TWINK_VBLANK_NUM / (1000ULL * TWINK_VBLANK_DEN);
+}
+
+static inline unsigned twink_refill_ticks(unsigned queued_frames) {
+    return queued_frames >= 3u * TWINK_AUDIO_MAX_FRAMES
+        ? 0u
+        : (3u * TWINK_AUDIO_MAX_FRAMES - queued_frames) / TWINK_AUDIO_MAX_FRAMES;
+}
+
 #endif /* TWINK_PACING_H */

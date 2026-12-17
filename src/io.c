@@ -3,6 +3,9 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 void twink_io_reset(TwinkIoState *io) {
     if (!io) return;
@@ -60,9 +63,20 @@ int twink_backup_save(const char *path, const void *buf, size_t size) {
     FILE *f = fopen(tmp, "wb");
     if (!f) return 0;
     int ok = fwrite(buf, 1, size, f) == size;
-    if (fclose(f) != 0 || !ok || rename(tmp, path) != 0) {
+    if (fclose(f) != 0 || !ok) {
         remove(tmp);
         return 0;
     }
+#ifdef _WIN32
+    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) {
+        remove(tmp);
+        return 0;
+    }
+#else
+    if (rename(tmp, path) != 0) {
+        remove(tmp);
+        return 0;
+    }
+#endif
     return 1;
 }

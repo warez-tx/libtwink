@@ -176,7 +176,8 @@ static int read_rf5c_bank(TwinkAudio *audio, int bank_index, uint64_t sector) {
         }
     }
 
-    for (int id = 1; id <= 4096 / 18 && id < TWINK_AUDIO_MAX_SAMPLES; id++) {
+    int max_records = (bank_index == BANK_SYSTEM) ? 255 : (4096 / 18);
+    for (int id = 1; id <= max_records && id < TWINK_AUDIO_MAX_SAMPLES; id++) {
         const uint8_t *p = bank->data + (id - 1) * 18;
         uint32_t rate = rf5c_field(p, 2, 2);
         if (!rate || rate == 0x0a0au) break;
