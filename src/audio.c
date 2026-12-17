@@ -1,0 +1,396 @@
+#define _POSIX_C_SOURCE 200809L
+#include "twink/audio.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    int16_t *pcm;
+    uint32_t length;
+    uint8_t pan;
+    uint32_t rate;
+    uint32_t loop;
+    int interleaved;
+    int owned;
+} TwinkSample;
+
+typedef struct {
+    const TwinkSample *sample;
+    uint32_t pos;
+    uint32_t fraction;
+} TwinkVoice;
+
+enum {
+    BANK_SYSTEM = 0,
+    BANK_SONG = 1,
+    BANK_CUSTOM = 2,
+    BANK_COUNT = 3
+};
+
+typedef struct {
+    uint8_t *data;
+    size_t data_size;
+    TwinkSample samples[TWINK_AUDIO_MAX_SAMPLES];
+} TwinkBank;
+
+struct TwinkAudio {
+    TwinkAudioConfig cfg;
+    FILE *disk;
+    uint32_t song_base_sector;
+    uint32_t song_sector_stride;
+    TwinkBank banks[BANK_COUNT];
+    TwinkSample synth[TWINK_AUDIO_SYNTH_SAMPLES + 1];
+    const TwinkSample *active;
+    int active_limit;
+    TwinkVoice voices[TWINK_AUDIO_VOICES];
+    uint32_t phase;
+};
+
+static uint32_t rf5c_field(const uint8_t *p, int offset, int count) {
+    uint32_t value = 0;
+    for (int i = 0; i < count; i++) {
+        value = (value << 8) | p[(offset + i) ^ 1];
+    }
+    return value;
+}
+
+static int seek_file(FILE *f, uint64_t offset) {
+#ifdef _WIN32
+    return _fseeki64(f, (int64_t)offset, SEEK_SET) == 0;
+#else
+    return fseeko(f, (off_t)offset, SEEK_SET) == 0;
+#endif
+}
+
+TwinkAudioConfig twink_audio_default_config(void) {
+    TwinkAudioConfig cfg;
+    cfg.system_sector = 0x11000u;
+    cfg.system_size = 0x820000u;
+    cfg.system_payload_offset = 0x20000u;
+    cfg.song_base_sector = 0x40000u;
+    cfg.song_sector_stride = 0xd000u;
+    cfg.song_payload_offset = 0x100000u;
+    cfg.chart_table_offset = 0x2000u;
+    cfg.read_header_geometry = 1;
+    return cfg;
+}
+
+TwinkAudio *twink_audio_create(const TwinkAudioConfig *config) {
+    TwinkAudio *audio = (TwinkAudio *)calloc(1, sizeof(*audio));
+    if (!audio) return NULL;
+    audio->cfg = config ? *config : twink_audio_default_config();
+    audio->song_base_sector = audio->cfg.song_base_sector;
+    audio->song_sector_stride = audio->cfg.song_sector_stride;
+    audio->active = audio->synth;
+    audio->active_limit = TWINK_AUDIO_SYNTH_SAMPLES;
+    return audio;
+}
+
+static void free_bank_samples(TwinkBank *bank) {
+    for (int i = 0; i < TWINK_AUDIO_MAX_SAMPLES; i++) {
+        if (bank->samples[i].owned) {
+            free(bank->samples[i].pcm);
+        }
+    }
+    memset(bank->samples, 0, sizeof(bank->samples));
+    free(bank->data);
+    bank->data = NULL;
+    bank->data_size = 0;
+}
+
+void twink_audio_destroy(TwinkAudio *audio) {
+    if (!audio) return;
+    if (audio->disk) {
+        fclose(audio->disk);
+        audio->disk = NULL;
+    }
+    for (int i = 1; i <= TWINK_AUDIO_SYNTH_SAMPLES; i++) {
+        free(audio->synth[i].pcm);
+    }
+    for (int b = 0; b < BANK_COUNT; b++) {
+        free_bank_samples(&audio->banks[b]);
+    }
+    free(audio);
+}
+
+int twink_audio_init_synth(TwinkAudio *audio) {
+    static const int kMidiNotes[TWINK_AUDIO_SYNTH_SAMPLES] = {
+        60, 62, 64, 67, 69, 72, 74, 76,
+        79, 81, 84, 72, 67, 64, 60, 55,
+        65, 69, 72, 77, 81, 84, 86, 88,
+        57, 60, 64, 69, 72, 76, 81, 84
+    };
+    if (!audio) return 0;
+    for (int id = 1; id <= TWINK_AUDIO_SYNTH_SAMPLES; id++) {
+        TwinkSample *s = &audio->synth[id];
+        if (s->pcm) continue;
+        double hz = 440.0 * exp2((kMidiNotes[id - 1] - 69) / 12.0);
+        s->pan = 64;
+        s->rate = TWINK_AUDIO_RATE;
+        s->loop = 0;
+        s->interleaved = 0;
+        s->owned = 1;
+        s->length = TWINK_AUDIO_RATE / 8u;
+        s->pcm = (int16_t *)malloc(s->length * sizeof(*s->pcm));
+        if (!s->pcm) return 0;
+        for (uint32_t i = 0; i < s->length; i++) {
+            double env = fmin(1.0, i / 64.0) * pow(1.0 - (double)i / s->length, 2.0);
+            double wave = sin(6.283185307179586 * hz * i / TWINK_AUDIO_RATE);
+            s->pcm[i] = (int16_t)(14000.0 * env * wave);
+        }
+    }
+    if (!audio->disk && audio->active == audio->synth) {
+        audio->active_limit = TWINK_AUDIO_SYNTH_SAMPLES;
+    }
+    return 1;
+}
+
+static int read_rf5c_bank(TwinkAudio *audio, int bank_index, uint64_t sector) {
+    TwinkBank *bank = &audio->banks[bank_index];
+    uint32_t size = (bank_index == BANK_SYSTEM)
+        ? audio->cfg.system_size
+        : audio->song_sector_stride * 512u;
+    uint32_t payload = (bank_index == BANK_SYSTEM)
+        ? audio->cfg.system_payload_offset
+        : audio->cfg.song_payload_offset;
+    if (size <= payload) return 0;
+    if (!bank->data || bank->data_size != size) {
+        free(bank->data);
+        bank->data = (uint8_t *)malloc(size);
+        bank->data_size = bank->data ? size : 0;
+    }
+    memset(bank->samples, 0, sizeof(bank->samples));
+    if (!bank->data || !seek_file(audio->disk, sector * 512ULL) ||
+        fread(bank->data, 1, size, audio->disk) != size) {
+        return 0;
+    }
+
+    int16_t *pcm = (int16_t *)(bank->data + payload);
+    uint32_t words = (size - payload) / 2u;
+    for (uint32_t j = 0; j < words; j++) {
+        uint16_t w = (uint16_t)pcm[j];
+        if (w & 0x8000u) {
+            pcm[j] = (int16_t)(-(int)(w & 0x7fffu));
+        }
+    }
+
+    for (int id = 1; id <= 4096 / 18 && id < TWINK_AUDIO_MAX_SAMPLES; id++) {
+        const uint8_t *p = bank->data + (id - 1) * 18;
+        uint32_t rate = rf5c_field(p, 2, 2);
+        if (!rate || rate == 0x0a0au) break;
+        uint32_t start = rf5c_field(p, 6, 3);
+        uint32_t end = rf5c_field(p, 9, 3) + 1u;
+        if (start >= end || end > words || rate > TWINK_AUDIO_RATE) return 0;
+        uint32_t loop = rf5c_field(p, 12, 3);
+        if (loop <= 7u || loop > end - start) {
+            loop = 0;
+        } else {
+            /* Strip silent loop tails (1st Style one-shots end in silent loops). */
+            uint32_t tail = end - loop;
+            int audible = 0;
+            for (uint32_t k = tail; k < end; k++) {
+                if (pcm[k] != 0) {
+                    audible = 1;
+                    break;
+                }
+            }
+            if (!audible) loop = 0;
+        }
+        int interleaved = (rf5c_field(p, 15, 1) & 0x80u) != 0;
+        uint32_t channels = interleaved ? 2u : 1u;
+        bank->samples[id] = (TwinkSample){
+            pcm + start,
+            (end - start) / channels,
+            (uint8_t)rf5c_field(p, 5, 1),
+            rate,
+            loop / channels,
+            interleaved,
+            0
+        };
+    }
+    return bank->samples[1].pcm != NULL;
+}
+
+int twink_audio_open_disk(TwinkAudio *audio, const char *path) {
+    if (!audio || !path) return 0;
+    if (audio->disk) {
+        fclose(audio->disk);
+        audio->disk = NULL;
+    }
+    audio->disk = fopen(path, "rb");
+    if (!audio->disk) return 0;
+
+    if (audio->cfg.read_header_geometry) {
+        uint8_t hdr[64];
+        if (seek_file(audio->disk, 0) && fread(hdr, 1, sizeof(hdr), audio->disk) == sizeof(hdr)) {
+            uint32_t base = rf5c_field(hdr, 34, 4);
+            uint32_t stride = rf5c_field(hdr, 38, 4);
+            if (base >= 0x20000u && base <= 0x200000u && stride >= 0x4000u && stride <= 0x40000u) {
+                audio->song_base_sector = base;
+                audio->song_sector_stride = stride;
+            }
+        }
+    }
+
+    if (!read_rf5c_bank(audio, BANK_SYSTEM, audio->cfg.system_sector)) {
+        fclose(audio->disk);
+        audio->disk = NULL;
+        return 0;
+    }
+    audio->active = audio->banks[BANK_SYSTEM].samples;
+    audio->active_limit = 255;
+    memset(audio->voices, 0, sizeof(audio->voices));
+    return 1;
+}
+
+int twink_audio_set_sample(TwinkAudio *audio, int id, const int16_t *pcm,
+                           uint32_t length, uint32_t loop, uint32_t rate,
+                           uint8_t pan, int interleaved) {
+    if (!audio || id <= 0 || id >= TWINK_AUDIO_MAX_SAMPLES || !pcm || !length) {
+        return 0;
+    }
+    uint32_t channels = interleaved ? 2u : 1u;
+    size_t sample_words = (size_t)length * channels;
+    int16_t *copy = (int16_t *)malloc(sample_words * sizeof(*copy));
+    if (!copy) return 0;
+    memcpy(copy, pcm, sample_words * sizeof(*copy));
+
+    TwinkSample *slot = &audio->banks[BANK_CUSTOM].samples[id];
+    if (slot->owned) free(slot->pcm);
+    *slot = (TwinkSample){
+        copy,
+        length,
+        pan,
+        rate ? rate : TWINK_AUDIO_RATE,
+        loop <= length ? loop : length,
+        interleaved ? 1 : 0,
+        1
+    };
+    audio->active = audio->banks[BANK_CUSTOM].samples;
+    audio->active_limit = 255;
+    return 1;
+}
+
+void twink_audio_select_system_bank(TwinkAudio *audio) {
+    if (!audio) return;
+    memset(audio->voices, 0, sizeof(audio->voices));
+    if (audio->banks[BANK_SYSTEM].data) {
+        audio->active = audio->banks[BANK_SYSTEM].samples;
+        audio->active_limit = 255;
+    } else {
+        audio->active = audio->synth;
+        audio->active_limit = TWINK_AUDIO_SYNTH_SAMPLES;
+    }
+}
+
+int twink_audio_is_system_bank(const TwinkAudio *audio) {
+    if (!audio) return 1;
+    return audio->active != audio->banks[BANK_SONG].samples;
+}
+
+int twink_audio_load_song(TwinkAudio *audio, unsigned song, unsigned variant, void *chart_out) {
+    if (!audio || !audio->disk) return 0;
+    if (variant > 3 || song < 3 || song > 255) return -1;
+    memset(audio->voices, 0, sizeof(audio->voices));
+    uint64_t sector = (uint64_t)audio->song_base_sector +
+                      (uint64_t)(song - 3u) * (uint64_t)audio->song_sector_stride;
+    if (!read_rf5c_bank(audio, BANK_SONG, sector)) return -1;
+    if (chart_out) {
+        const uint8_t *page = audio->banks[BANK_SONG].data +
+                              audio->cfg.chart_table_offset +
+                              variant * TWINK_AUDIO_CHART_PAGE_SIZE;
+        memcpy(chart_out, page, TWINK_AUDIO_CHART_PAGE_SIZE);
+    }
+    audio->active = audio->banks[BANK_SONG].samples;
+    audio->active_limit = 255;
+    return 1;
+}
+
+void twink_audio_command(TwinkAudio *audio, unsigned command) {
+    if (!audio) return;
+    unsigned op = command & 0xffu;
+    if (op == 0x08u) {
+        twink_audio_select_system_bank(audio);
+        return;
+    }
+    if (op == 0x51u || op == 0x52u) {
+        memset(audio->voices, 0, sizeof(audio->voices));
+    }
+}
+
+void twink_audio_trigger(TwinkAudio *audio, int sample_id) {
+    if (!audio || sample_id <= 0) return;
+    int id = sample_id;
+    if (audio->active == audio->synth) {
+        id = ((id - 1) % TWINK_AUDIO_SYNTH_SAMPLES) + 1;
+    } else if (id > audio->active_limit) {
+        return;
+    }
+    const TwinkSample *s = &audio->active[id];
+    if (!s->pcm) return;
+
+    /* Twinkle sound CPU deduplicates already-playing looping BGM samples
+     * (e.g. Mode Select -> Expert Course Select re-triggering select BGM). */
+    if (s->loop > 0) {
+        for (int i = 0; i < TWINK_AUDIO_VOICES; i++) {
+            if (audio->voices[i].sample == s) {
+                return;
+            }
+        }
+    }
+
+    for (int i = 0; i < TWINK_AUDIO_VOICES; i++) {
+        if (!audio->voices[i].sample) {
+            audio->voices[i] = (TwinkVoice){ s, 0, 0 };
+            return;
+        }
+    }
+}
+
+int twink_audio_active_voices(const TwinkAudio *audio) {
+    if (!audio) return 0;
+    int count = 0;
+    for (int i = 0; i < TWINK_AUDIO_VOICES; i++) {
+        if (audio->voices[i].sample) count++;
+    }
+    return count;
+}
+
+int twink_audio_tick(TwinkAudio *audio, const uint16_t *sounds, int sound_count, float *stereo_out) {
+    if (!audio || !stereo_out) return 0;
+    audio->phase += TWINK_AUDIO_RATE * TWINK_VBLANK_DEN;
+    uint32_t frames = audio->phase / TWINK_VBLANK_NUM;
+    audio->phase %= TWINK_VBLANK_NUM;
+    memset(stereo_out, 0, frames * 2u * sizeof(*stereo_out));
+
+    if (sounds && sound_count > 0) {
+        for (int i = 0; i < sound_count; i++) {
+            twink_audio_trigger(audio, (int)(sounds[i] & 0xffu));
+        }
+    }
+
+    for (int i = 0; i < TWINK_AUDIO_VOICES; i++) {
+        TwinkVoice *v = &audio->voices[i];
+        const TwinkSample *s = v->sample;
+        if (!s) continue;
+        for (uint32_t j = 0; j < frames && v->pos < s->length; j++) {
+            if (s->interleaved) {
+                stereo_out[2u * j] += s->pcm[2u * v->pos] / 65536.0f;
+                stereo_out[2u * j + 1u] += s->pcm[2u * v->pos + 1u] / 65536.0f;
+            } else {
+                float value = s->pcm[v->pos] / 65536.0f;
+                if (s->pan != 127) stereo_out[2u * j] += value;
+                if (s->pan != 1) stereo_out[2u * j + 1u] += value;
+            }
+            v->fraction += s->rate ? s->rate : TWINK_AUDIO_RATE;
+            if (v->fraction >= TWINK_AUDIO_RATE) {
+                v->fraction -= TWINK_AUDIO_RATE;
+                if (++v->pos == s->length) v->pos -= s->loop;
+            }
+        }
+        if (v->pos == s->length) v->sample = NULL;
+    }
+    return (int)frames;
+}
