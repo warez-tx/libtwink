@@ -119,13 +119,61 @@ static void test_gpu_prims_and_bmp(void) {
     /* Priority 20 (behind) draws red, priority 10 (front) draws green. */
     twink_gpu_queue_rect(gpu, 20, 10, 10, 20, 20, 255, 0, 0, 255);
     twink_gpu_queue_rect(gpu, 10, 15, 15, 10, 10, 0, 255, 0, 255);
+    /* Equal-priority PSX OT LIFO: second insert at priority 10 draws BEFORE first,
+     * so the earlier insert (green) remains on top where they overlap. */
+    twink_gpu_queue_rect(gpu, 10, 15, 15, 10, 10, 0, 0, 255, 255);
     twink_gpu_queue_line(gpu, 5, 0, 0, 31, 0, 0, 0, 255);
-    assert(twink_gpu_prim_count(gpu) == 3);
+    assert(twink_gpu_prim_count(gpu) == 4);
 
     twink_gpu_render(gpu, pixels, 1);
     assert(pixels[12 * TWINK_SCREEN_W + 12] == 0xffff0000u);
     assert(pixels[18 * TWINK_SCREEN_W + 18] == 0xff00ff00u);
     assert(pixels[0 * TWINK_SCREEN_W + 10] == 0xff0000ffu);
+
+    /* Test MGP palette + 4bpp texture archive parsing, CLUT strip upload, and STP blend. */
+    static uint8_t col_mgp[8224 + 16];
+    static uint8_t tex_mgp[8224 + 16];
+    memset(col_mgp, 0, sizeof(col_mgp));
+    memset(tex_mgp, 0, sizeof(tex_mgp));
+    memcpy(col_mgp, "MG\0\1", 4);
+    uint32_t len = 8224u, id = 5u, hdr_sz = 32u, dim = 0x00800080u;
+    memcpy(col_mgp + 4, &len, 4);
+    memcpy(col_mgp + 12, &id, 4);
+    col_mgp[18] = 2;
+    memcpy(col_mgp + 20, &hdr_sz, 4);
+    /* Color 1 = pure red (0x001f), Color 2 = pure green w/ STP (0x83e0). */
+    col_mgp[32 + 2] = 0x1f; col_mgp[32 + 3] = 0x00;
+    col_mgp[32 + 4] = 0xe0; col_mgp[32 + 5] = 0x83;
+    memcpy(col_mgp + 8224, "_DATAEND_MGPACK_", 16);
+
+    memcpy(tex_mgp, "MG\0\1", 4);
+    id = 10u;
+    memcpy(tex_mgp + 4, &len, 4);
+    memcpy(tex_mgp + 12, &id, 4);
+    tex_mgp[18] = 0; /* 4bpp packed */
+    memcpy(tex_mgp + 20, &hdr_sz, 4);
+    memcpy(tex_mgp + 24, &dim, 4);
+    memset(tex_mgp + 32, 0x21, 8192); /* alternating index 1 (red) and 2 (STP green) */
+    memcpy(tex_mgp + 8224, "_DATAEND_MGPACK_", 16);
+
+    assert(twink_gpu_parse_mgp(gpu, col_mgp, sizeof(col_mgp), 1) == 1);
+    assert(twink_gpu_parse_mgp(gpu, tex_mgp, sizeof(tex_mgp), 0) == 1);
+    assert(twink_gpu_page_loaded(gpu, 10, 5) == 1);
+
+    twink_gpu_begin_frame(gpu);
+    twink_gpu_queue_rect(gpu, 20, 0, 0, 16, 16, 0, 0, 255, 255); /* blue bg */
+    /* ABR 1 (additive) on STP pixel: blue (0,0,255) + green (0,255,0) = cyan (0,255,255). */
+    twink_gpu_queue_sprite(gpu, 10, 0, 0, 8, 8, 10, 0, 0, 5, 0,
+                           (1u << 30) | (1u << 28), 128, 128, 128, 4096, 4096);
+    twink_gpu_render(gpu, pixels, 1);
+    assert(pixels[0] == 0xffff0000u); /* index 1: opaque red */
+    assert(pixels[1] == 0xff00ffffu); /* index 2: STP additive green over blue = cyan */
+
+    /* CLUT strip upload updates palette entry 1 from red to white (0x7fff). */
+    uint16_t white = 0x7fffu;
+    assert(twink_gpu_upload_clut_strip(gpu, 5, 1, 1, &white) == 1);
+    twink_gpu_render(gpu, pixels, 1);
+    assert(pixels[0] == 0xffffffffu);
 
     const char *bmp = "build/test_frame.bmp";
     assert(twink_gpu_save_bmp(bmp, pixels) == 1);
