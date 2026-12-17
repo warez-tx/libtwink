@@ -1,0 +1,10 @@
+prefix=@PREFIX@
+exec_prefix=${prefix}
+libdir=@LIBDIR@
+includedir=@INCLUDEDIR@
+
+Name: libtwink
+Description: Shared Bemani Twinkle hardware and desktop platform library
+Version: @VERSION@
+Libs: -L${libdir} -ltwink -lm
+Cflags: -I${includedir}
