@@ -15,6 +15,7 @@ extern "C" {
 typedef struct TwinkleDesktopOptions {
     int show_device_check;
     bool show_marquee;
+    bool float_window;
     int unlock_all;
     int autoplay;
     int song_select_timeout;
