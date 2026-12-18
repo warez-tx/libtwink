@@ -1,29 +1,29 @@
-#include "twink/dvd.h"
+#include "twinkle/dvd.h"
 
-void twink_dvd_reset(TwinkDvd *dvd) {
+void twinkle_dvd_reset(TwinkleDvd *dvd) {
     if (!dvd) return;
     dvd->program = 0;
     dvd->play_start_tick = -1;
     dvd->visible = 0;
 }
 
-void twink_dvd_seek(TwinkDvd *dvd, unsigned program) {
+void twinkle_dvd_seek(TwinkleDvd *dvd, unsigned program) {
     if (!dvd || program == 0) return;
     dvd->program = program;
     dvd->play_start_tick = -1;
     dvd->visible = 0;
 }
 
-void twink_dvd_play(TwinkDvd *dvd, int current_tick) {
+void twinkle_dvd_play(TwinkleDvd *dvd, int current_tick) {
     if (!dvd || dvd->program == 0) return;
     dvd->play_start_tick = current_tick + 1;
 }
 
-void twink_dvd_stop(TwinkDvd *dvd) {
-    twink_dvd_reset(dvd);
+void twinkle_dvd_stop(TwinkleDvd *dvd) {
+    twinkle_dvd_reset(dvd);
 }
 
-void twink_dvd_set_visible(TwinkDvd *dvd, int visible, int current_tick) {
+void twinkle_dvd_set_visible(TwinkleDvd *dvd, int visible, int current_tick) {
     if (!dvd) return;
     if (visible) {
         if (dvd->program == 0) return;
@@ -35,7 +35,7 @@ void twink_dvd_set_visible(TwinkDvd *dvd, int visible, int current_tick) {
     }
 }
 
-int twink_dvd_frame(const TwinkDvd *dvd, int current_tick,
+int twinkle_dvd_frame(const TwinkleDvd *dvd, int current_tick,
                     unsigned *program_out, int *age_out) {
     if (dvd && dvd->visible && dvd->play_start_tick >= 0 && dvd->program > 0) {
         int age = current_tick - dvd->play_start_tick;

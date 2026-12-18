@@ -1,11 +1,11 @@
-#ifndef TWINK_DVD_H
-#define TWINK_DVD_H
+#ifndef TWINKLE_DVD_H
+#define TWINKLE_DVD_H
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Bemani Twinkle external VCD/DVD player + hardware video overlay switch.
+/* Bemani Twinklele external VCD/DVD player + hardware video overlay switch.
  *
  * Retail IIDX games separate three operations:
  *   1. Seek/stage a track (StageDvdPacket1 / StageSongIoPacket)
@@ -16,36 +16,36 @@ extern "C" {
  * stay frame-accurate in both Single Play (~112-frame fade) and Double Play
  * (+64-frame reveal delay), while Attract Intro Card (which seeks without
  * calling play) starts at age 0 when unblanked. */
-typedef struct TwinkDvd {
+typedef struct TwinkleDvd {
     unsigned program;
     int play_start_tick;
     int visible;
-} TwinkDvd;
+} TwinkleDvd;
 
-void twink_dvd_reset(TwinkDvd *dvd);
+void twinkle_dvd_reset(TwinkleDvd *dvd);
 
 /* Stage/seek a VCD/DVD program number (1-based). Resets playback clock and hides overlay. */
-void twink_dvd_seek(TwinkDvd *dvd, unsigned program);
+void twinkle_dvd_seek(TwinkleDvd *dvd, unsigned program);
 
 /* Start playback of the currently staged program at the next VBlank (current_tick + 1).
  * Does not enable the overlay switch. */
-void twink_dvd_play(TwinkDvd *dvd, int current_tick);
+void twinkle_dvd_play(TwinkleDvd *dvd, int current_tick);
 
 /* Stop playback and release the staged program (StageDvdPacket2 / StageDvdPacket3). */
-void twink_dvd_stop(TwinkDvd *dvd);
+void twinkle_dvd_stop(TwinkleDvd *dvd);
 
 /* Control the external video overlay switch (expansion device control bit 2).
  * Enabling visibility while a program is staged starts the playback clock at
- * current_tick + 1 only if twink_dvd_play() has not already started it. */
-void twink_dvd_set_visible(TwinkDvd *dvd, int visible, int current_tick);
+ * current_tick + 1 only if twinkle_dvd_play() has not already started it. */
+void twinkle_dvd_set_visible(TwinkleDvd *dvd, int visible, int current_tick);
 
 /* Query the visible video program and playback age (in VBlanks) for `current_tick`.
  * Returns 1 if video is currently visible, 0 otherwise. */
-int twink_dvd_frame(const TwinkDvd *dvd, int current_tick,
+int twinkle_dvd_frame(const TwinkleDvd *dvd, int current_tick,
                     unsigned *program_out, int *age_out);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* TWINK_DVD_H */
+#endif /* TWINKLE_DVD_H */

@@ -30,7 +30,7 @@ $(BUILD):
 	mkdir -p $(BUILD)
 
 $(BUILD)/movie.o: src/movie.c | $(BUILD)
-	$(CC) $(CFLAGS) $(if $(strip $(FFMPEG_LIBS)),-DTWINK_WITH_FFMPEG $(FFMPEG_CFLAGS),) -c $< -o $@
+	$(CC) $(CFLAGS) $(if $(strip $(FFMPEG_LIBS)),-DTWINKLE_WITH_FFMPEG $(FFMPEG_CFLAGS),) -c $< -o $@
 
 $(BUILD)/display.o: src/display.c | $(BUILD)
 	$(CC) $(CFLAGS) $(SDL3_CFLAGS) -c $< -o $@
@@ -53,17 +53,17 @@ $(PC): libtwink.pc.in | $(BUILD)
 	    -e 's|@INCLUDEDIR@|$(INCLUDEDIR)|g' \
 	    -e 's|@VERSION@|$(VERSION)|g' $< > $@
 
-$(BUILD)/test_twink: tests/test_twink.c $(LIB)
+$(BUILD)/test_twinkle: tests/test_twinkle.c $(LIB)
 	$(CC) $(CFLAGS) $< $(LIB) $(FFMPEG_LIBS) $(LDFLAGS) -o $@
 
-test: $(BUILD)/test_twink
-	./$(BUILD)/test_twink
+test: $(BUILD)/test_twinkle
+	./$(BUILD)/test_twinkle
 
 install: $(LIB) $(PC)
-	install -d "$(DESTDIR)$(LIBDIR)" "$(DESTDIR)$(INCLUDEDIR)/twink" "$(DESTDIR)$(PKGCONFIGDIR)"
+	install -d "$(DESTDIR)$(LIBDIR)" "$(DESTDIR)$(INCLUDEDIR)/twinkle" "$(DESTDIR)$(PKGCONFIGDIR)"
 	install -m 644 $(LIB) "$(DESTDIR)$(LIBDIR)/libtwink.a"
 	if [ -f "$(DESKTOP_LIB)" ]; then install -m 644 "$(DESKTOP_LIB)" "$(DESTDIR)$(LIBDIR)/libtwink_desktop.a"; fi
-	install -m 644 include/twink/*.h "$(DESTDIR)$(INCLUDEDIR)/twink/"
+	install -m 644 include/twinkle/*.h "$(DESTDIR)$(INCLUDEDIR)/twinkle/"
 	install -m 644 $(PC) "$(DESTDIR)$(PKGCONFIGDIR)/libtwink.pc"
 
 clean:

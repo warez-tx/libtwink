@@ -1,17 +1,17 @@
-#include "twink/movie.h"
-#include "twink/gpu.h"
-#include "twink/pacing.h"
+#include "twinkle/movie.h"
+#include "twinkle/gpu.h"
+#include "twinkle/pacing.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef TWINK_WITH_FFMPEG
+#ifdef TWINKLE_WITH_FFMPEG
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswscale/swscale.h>
 
-struct TwinkMovie {
+struct TwinkleMovie {
     char *directory;
     char *track_prefix;
     AVFormatContext *file;
@@ -24,7 +24,7 @@ struct TwinkMovie {
     int draining;
     int eof;
     int64_t first_pts;
-    uint32_t picture[TWINK_SCREEN_H][TWINK_SCREEN_W];
+    uint32_t picture[TWINKLE_SCREEN_H][TWINKLE_SCREEN_W];
 };
 
 static char *dup_str(const char *s) {
@@ -35,23 +35,23 @@ static char *dup_str(const char *s) {
     return copy;
 }
 
-int twink_movie_supported(void) { return 1; }
+int twinkle_movie_supported(void) { return 1; }
 
-TwinkMovie *twink_movie_create(const char *directory, const char *track_prefix) {
+TwinkleMovie *twinkle_movie_create(const char *directory, const char *track_prefix) {
     if (!directory || !track_prefix) return NULL;
-    TwinkMovie *m = (TwinkMovie *)calloc(1, sizeof(*m));
+    TwinkleMovie *m = (TwinkleMovie *)calloc(1, sizeof(*m));
     if (!m) return NULL;
     m->directory = dup_str(directory);
     m->track_prefix = dup_str(track_prefix);
     m->first_pts = AV_NOPTS_VALUE;
     if (!m->directory || !m->track_prefix) {
-        twink_movie_destroy(m);
+        twinkle_movie_destroy(m);
         return NULL;
     }
     return m;
 }
 
-void twink_movie_close(TwinkMovie *m) {
+void twinkle_movie_close(TwinkleMovie *m) {
     if (!m) return;
     sws_freeContext(m->scale);
     m->scale = NULL;
@@ -63,15 +63,15 @@ void twink_movie_close(TwinkMovie *m) {
     m->pending = m->draining = m->eof = 0;
 }
 
-void twink_movie_destroy(TwinkMovie *m) {
+void twinkle_movie_destroy(TwinkleMovie *m) {
     if (!m) return;
-    twink_movie_close(m);
+    twinkle_movie_close(m);
     free(m->directory);
     free(m->track_prefix);
     free(m);
 }
 
-static int next_frame(TwinkMovie *m) {
+static int next_frame(TwinkleMovie *m) {
     for (;;) {
         int status = avcodec_receive_frame(m->decoder, m->frame);
         if (status != AVERROR(EAGAIN)) return status;
@@ -87,7 +87,7 @@ static int next_frame(TwinkMovie *m) {
     }
 }
 
-int twink_movie_draw(TwinkMovie *m, int age, uint32_t *pixels) {
+int twinkle_movie_draw(TwinkleMovie *m, int age, uint32_t *pixels) {
     if (!m || !m->decoder) return 0;
     while (!m->eof) {
         if (!m->pending) {
@@ -103,18 +103,18 @@ int twink_movie_draw(TwinkMovie *m, int age, uint32_t *pixels) {
         if (pts == AV_NOPTS_VALUE) return 0;
         if (m->first_pts == AV_NOPTS_VALUE) m->first_pts = pts;
         if (av_compare_ts(pts - m->first_pts, m->file->streams[m->stream]->time_base,
-                          age, (AVRational){TWINK_VBLANK_DEN, TWINK_VBLANK_NUM}) > 0) {
+                          age, (AVRational){TWINKLE_VBLANK_DEN, TWINKLE_VBLANK_NUM}) > 0) {
             break;
         }
         m->scale = sws_getCachedContext(
             m->scale, m->frame->width, m->frame->height, m->frame->format,
-            TWINK_SCREEN_W, TWINK_SCREEN_H, AV_PIX_FMT_RGB32,
+            TWINKLE_SCREEN_W, TWINKLE_SCREEN_H, AV_PIX_FMT_RGB32,
             SWS_BILINEAR, NULL, NULL, NULL);
         uint8_t *dst[4] = { (uint8_t *)m->picture };
         int pitch[4] = { (int)sizeof(m->picture[0]) };
         if (!m->scale ||
             sws_scale(m->scale, (const uint8_t *const *)m->frame->data,
-                      m->frame->linesize, 0, m->frame->height, dst, pitch) != TWINK_SCREEN_H) {
+                      m->frame->linesize, 0, m->frame->height, dst, pitch) != TWINKLE_SCREEN_H) {
             return 0;
         }
         m->pending = 0;
@@ -124,9 +124,9 @@ int twink_movie_draw(TwinkMovie *m, int age, uint32_t *pixels) {
     return 1;
 }
 
-int twink_movie_open(TwinkMovie *m, unsigned program) {
+int twinkle_movie_open(TwinkleMovie *m, unsigned program) {
     if (!m || !program) return 0;
-    twink_movie_close(m);
+    twinkle_movie_close(m);
     char path[4096];
     /* Physical track 01 is data; program 1 is track 02. */
     int n = snprintf(path, sizeof(path), "%s/%s%02u.mpg",
@@ -151,24 +151,24 @@ int twink_movie_open(TwinkMovie *m, unsigned program) {
     m->frame = av_frame_alloc();
     m->first_pts = AV_NOPTS_VALUE;
     m->pending = m->draining = m->eof = 0;
-    if (m->packet && m->frame && twink_movie_draw(m, 0, NULL)) return 1;
+    if (m->packet && m->frame && twinkle_movie_draw(m, 0, NULL)) return 1;
 fail:
-    twink_movie_close(m);
+    twinkle_movie_close(m);
     return 0;
 }
 
 #else
 
-int twink_movie_supported(void) { return 0; }
-TwinkMovie *twink_movie_create(const char *directory, const char *track_prefix) {
+int twinkle_movie_supported(void) { return 0; }
+TwinkleMovie *twinkle_movie_create(const char *directory, const char *track_prefix) {
     (void)directory;
     (void)track_prefix;
     return NULL;
 }
-void twink_movie_destroy(TwinkMovie *m) { (void)m; }
-int twink_movie_open(TwinkMovie *m, unsigned program) { (void)m; (void)program; return 0; }
-void twink_movie_close(TwinkMovie *m) { (void)m; }
-int twink_movie_draw(TwinkMovie *m, int age, uint32_t *pixels) {
+void twinkle_movie_destroy(TwinkleMovie *m) { (void)m; }
+int twinkle_movie_open(TwinkleMovie *m, unsigned program) { (void)m; (void)program; return 0; }
+void twinkle_movie_close(TwinkleMovie *m) { (void)m; }
+int twinkle_movie_draw(TwinkleMovie *m, int age, uint32_t *pixels) {
     (void)m;
     (void)age;
     (void)pixels;

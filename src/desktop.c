@@ -1,7 +1,7 @@
-#include "twink/desktop.h"
-#include "twink/gpu.h"
-#include "twink/keyboard.h"
-#include "twink/pacing.h"
+#include "twinkle/desktop.h"
+#include "twinkle/gpu.h"
+#include "twinkle/keyboard.h"
+#include "twinkle/pacing.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +17,7 @@ typedef struct {
 } CaptureTracker;
 
 static void maybe_capture_frame(CaptureTracker *tr, const char *frames_dir,
-                                const TwinkFrame *frame, const uint32_t *pixels) {
+                                const TwinkleFrame *frame, const uint32_t *pixels) {
     if (!frames_dir || !pixels) return;
     if (frame->capture_state != tr->prev_state ||
         frame->capture_substate != tr->prev_sub ||
@@ -33,11 +33,11 @@ static void maybe_capture_frame(CaptureTracker *tr, const char *frames_dir,
     if (snprintf(path, sizeof(path), "%s/%04d-state-%d-sub-%d.bmp",
                  frames_dir, tr->index++, frame->capture_state,
                  frame->capture_substate) < (int)sizeof(path)) {
-        twink_gpu_save_bmp(path, pixels);
+        twinkle_gpu_save_bmp(path, pixels);
     }
 }
 
-static int parse_args(int argc, char **argv, TwinkDesktopOptions *opts) {
+static int parse_args(int argc, char **argv, TwinkleDesktopOptions *opts) {
     memset(opts, 0, sizeof(*opts));
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--show-device-check") == 0) {
@@ -78,10 +78,10 @@ static int parse_args(int argc, char **argv, TwinkDesktopOptions *opts) {
     return 1;
 }
 
-int twink_desktop_run(const TwinkDesktopApp *app, int argc, char **argv) {
+int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     if (!app || !app->step) return 2;
 
-    TwinkDesktopOptions opts;
+    TwinkleDesktopOptions opts;
     if (!parse_args(argc, argv, &opts)) return 2;
 
     if (app->init && !app->init(app->userdata, &opts)) {
@@ -97,17 +97,17 @@ int twink_desktop_run(const TwinkDesktopApp *app, int argc, char **argv) {
 
     SDL_Window *window = NULL;
     SDL_Renderer *renderer = NULL;
-    TwinkDisplay *display = NULL;
-    int height = opts.show_marquee ? TWINK_DISPLAY_HEIGHT : TWINK_DISPLAY_GAME_HEIGHT;
-    const char *title = app->window_title ? app->window_title : "Bemani Twinkle";
+    TwinkleDisplay *display = NULL;
+    int height = opts.show_marquee ? TWINKLE_DISPLAY_HEIGHT : TWINKLE_DISPLAY_GAME_HEIGHT;
+    const char *title = app->window_title ? app->window_title : "Bemani Twinklele";
 
-    if (!SDL_CreateWindowAndRenderer(title, TWINK_DISPLAY_WIDTH, height,
+    if (!SDL_CreateWindowAndRenderer(title, TWINKLE_DISPLAY_WIDTH, height,
                                      SDL_WINDOW_RESIZABLE, &window, &renderer) ||
-        !SDL_SetRenderLogicalPresentation(renderer, TWINK_DISPLAY_WIDTH, height,
+        !SDL_SetRenderLogicalPresentation(renderer, TWINKLE_DISPLAY_WIDTH, height,
                                           SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
-        !(display = twink_display_create(renderer, opts.video_dir, app->video_prefix))) {
+        !(display = twinkle_display_create(renderer, opts.video_dir, app->video_prefix))) {
         fprintf(stderr, "SDL window/display setup failed: %s\n", SDL_GetError());
-        twink_display_destroy(display);
+        twinkle_display_destroy(display);
         if (renderer) SDL_DestroyRenderer(renderer);
         if (window) SDL_DestroyWindow(window);
         SDL_Quit();
@@ -115,7 +115,7 @@ int twink_desktop_run(const TwinkDesktopApp *app, int argc, char **argv) {
         return 1;
     }
 
-    const SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, TWINK_AUDIO_RATE };
+    const SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, TWINKLE_AUDIO_RATE };
     SDL_AudioStream *audio = SDL_OpenAudioDeviceStream(
         SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (!audio || !SDL_ResumeAudioStreamDevice(audio)) {
@@ -124,8 +124,8 @@ int twink_desktop_run(const TwinkDesktopApp *app, int argc, char **argv) {
         audio = NULL;
     }
 
-    uint32_t *pixels = (uint32_t *)calloc(TWINK_SCREEN_W * TWINK_SCREEN_H, sizeof(uint32_t));
-    float stereo[2 * TWINK_AUDIO_MAX_FRAMES];
+    uint32_t *pixels = (uint32_t *)calloc(TWINKLE_SCREEN_W * TWINKLE_SCREEN_H, sizeof(uint32_t));
+    float stereo[2 * TWINKLE_AUDIO_MAX_FRAMES];
     const int tick_audio_bytes = (int)sizeof(stereo);
     uint32_t held = 0;
     int muted = 0;
@@ -147,7 +147,7 @@ int twink_desktop_run(const TwinkDesktopApp *app, int argc, char **argv) {
                         SDL_SetAudioStreamGain(audio, muted ? 0.0f : 1.0f);
                     }
                 }
-                uint32_t bit = twink_cabinet_key(ev.key.scancode);
+                uint32_t bit = twinkle_cabinet_key(ev.key.scancode);
                 if (bit) {
                     if (ev.type == SDL_EVENT_KEY_DOWN) held |= bit;
                     else held &= ~bit;
@@ -169,7 +169,7 @@ int twink_desktop_run(const TwinkDesktopApp *app, int argc, char **argv) {
             }
         }
 
-        TwinkFrame frame;
+        TwinkleFrame frame;
         memset(&frame, 0, sizeof(frame));
         app->step(app->userdata, held, &frame);
 
@@ -183,7 +183,7 @@ int twink_desktop_run(const TwinkDesktopApp *app, int argc, char **argv) {
             }
         }
 
-        if (!twink_display_draw(display, frame.video_program, frame.video_age,
+        if (!twinkle_display_draw(display, frame.video_program, frame.video_age,
                                 frame.marquee_leds, opts.show_marquee,
                                 app->render, app->userdata, pixels)) {
             fprintf(stderr, "Display error: %s\n", SDL_GetError());
@@ -194,7 +194,7 @@ int twink_desktop_run(const TwinkDesktopApp *app, int argc, char **argv) {
 
         uint64_t now = SDL_GetTicksNS();
         if (now < deadline) SDL_DelayPrecise(deadline - now);
-        deadline = twink_next_deadline(deadline, now);
+        deadline = twinkle_next_deadline(deadline, now);
         if (!SDL_RenderPresent(renderer)) {
             fprintf(stderr, "Present error: %s\n", SDL_GetError());
             result = 1;
@@ -204,7 +204,7 @@ int twink_desktop_run(const TwinkDesktopApp *app, int argc, char **argv) {
 
     free(pixels);
     if (audio) SDL_DestroyAudioStream(audio);
-    twink_display_destroy(display);
+    twinkle_display_destroy(display);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();

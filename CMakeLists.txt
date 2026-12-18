@@ -31,21 +31,21 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(twink PUBLIC m)
 endif()
 
-option(TWINK_ENABLE_FFMPEG "Enable FFmpeg MPEG-1 VCD/DVD video decoding if available" ON)
-if(TWINK_ENABLE_FFMPEG)
+option(TWINKLE_ENABLE_FFMPEG "Enable FFmpeg MPEG-1 VCD/DVD video decoding if available" ON)
+if(TWINKLE_ENABLE_FFMPEG)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
         pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavutil libswscale)
         if(FFMPEG_FOUND)
-            target_compile_definitions(twink PRIVATE TWINK_WITH_FFMPEG)
+            target_compile_definitions(twink PRIVATE TWINKLE_WITH_FFMPEG)
             target_link_libraries(twink PUBLIC PkgConfig::FFMPEG)
         endif()
     endif()
 endif()
 
-option(TWINK_BUILD_DESKTOP "Build optional SDL3 desktop shell target (twink::desktop)" OFF)
-set(TWINK_INSTALL_TARGETS twink)
-if(TWINK_BUILD_DESKTOP)
+option(TWINKLE_BUILD_DESKTOP "Build optional SDL3 desktop shell target (twink::desktop)" OFF)
+set(TWINKLE_INSTALL_TARGETS twink)
+if(TWINKLE_BUILD_DESKTOP)
     find_package(SDL3 REQUIRED)
     add_library(twink_desktop STATIC
         src/display.c
@@ -56,7 +56,7 @@ if(TWINK_BUILD_DESKTOP)
     target_compile_options(twink_desktop PRIVATE
         $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>
     )
-    list(APPEND TWINK_INSTALL_TARGETS twink_desktop)
+    list(APPEND TWINKLE_INSTALL_TARGETS twink_desktop)
 endif()
 
 set(PREFIX "${CMAKE_INSTALL_PREFIX}")
@@ -65,11 +65,11 @@ set(INCLUDEDIR "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
 set(VERSION "${PROJECT_VERSION}")
 configure_file(libtwink.pc.in "${CMAKE_CURRENT_BINARY_DIR}/libtwink.pc" @ONLY)
 
-install(TARGETS ${TWINK_INSTALL_TARGETS}
+install(TARGETS ${TWINKLE_INSTALL_TARGETS}
     EXPORT twinkTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
 )
-install(DIRECTORY include/twink DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(DIRECTORY include/twinkle DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/libtwink.pc"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
 )
@@ -78,12 +78,12 @@ install(EXPORT twinkTargets
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/libtwink"
 )
 
-option(TWINK_BUILD_TESTS "Build libtwink unit tests" ON)
-if(TWINK_BUILD_TESTS)
+option(TWINKLE_BUILD_TESTS "Build libtwink unit tests" ON)
+if(TWINKLE_BUILD_TESTS)
     include(CTest)
     if(BUILD_TESTING)
-        add_executable(test_twink tests/test_twink.c)
-        target_link_libraries(test_twink PRIVATE twink::twink)
-        add_test(NAME test_twink COMMAND test_twink)
+        add_executable(test_twinkle tests/test_twinkle.c)
+        target_link_libraries(test_twinkle PRIVATE twink::twink)
+        add_test(NAME test_twinkle COMMAND test_twinkle)
     endif()
 endif()

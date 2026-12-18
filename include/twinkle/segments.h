@@ -1,10 +1,10 @@
-#ifndef TWINK_SEGMENTS_H
-#define TWINK_SEGMENTS_H
+#ifndef TWINKLE_SEGMENTS_H
+#define TWINKLE_SEGMENTS_H
 
 #include <SDL3/SDL.h>
-#include "twink/io.h"
+#include "twinkle/io.h"
 
-/* Bemani Twinkle 9-column 14-segment cabinet LED marquee renderer (SDL3).
+/* Bemani Twinklele 9-column 14-segment cabinet LED marquee renderer (SDL3).
  *
  *     a
  *   f inj b
@@ -13,13 +13,13 @@
  *     d   p
  */
 enum {
-    TWINK_DISPLAY_WIDTH = 640,
-    TWINK_DISPLAY_GAME_HEIGHT = 480,
-    TWINK_DISPLAY_MARQUEE_HEIGHT = 64,
-    TWINK_DISPLAY_HEIGHT = TWINK_DISPLAY_GAME_HEIGHT + TWINK_DISPLAY_MARQUEE_HEIGHT
+    TWINKLE_DISPLAY_WIDTH = 640,
+    TWINKLE_DISPLAY_GAME_HEIGHT = 480,
+    TWINKLE_DISPLAY_MARQUEE_HEIGHT = 64,
+    TWINKLE_DISPLAY_HEIGHT = TWINKLE_DISPLAY_GAME_HEIGHT + TWINKLE_DISPLAY_MARQUEE_HEIGHT
 };
 
-static inline const char *twink_segment_glyph(unsigned char code) {
+static inline const char *twinkle_segment_glyph(unsigned char code) {
     static const char *const letters[] = {
         "abcefgh", "abcdhno", "adef", "abcdno", "adefgh", "aefgh",
         "acdefh", "bcefgh", "adno", "bcde", "efgjl", "def", "bcefij",
@@ -50,9 +50,9 @@ static inline const char *twink_segment_glyph(unsigned char code) {
     return (code >= 'A' && code <= 'Z') ? letters[code - 'A'] : "";
 }
 
-static inline bool twink_draw_marquee_segments(
+static inline bool twinkle_draw_marquee_segments(
     SDL_Renderer *renderer,
-    const unsigned char columns[TWINK_MARQUEE_COLUMNS],
+    const unsigned char columns[TWINKLE_MARQUEE_COLUMNS],
     int top) {
     static const struct { char id; int x1, y1, x2, y2; } bars[] = {
         {'a', 2,0, 24,0}, {'b', 26,2, 26,18}, {'c', 26,22, 26,38},
@@ -63,18 +63,18 @@ static inline bool twink_draw_marquee_segments(
         {'n', 13,3, 13,17}, {'o', 13,23, 13,35},
         {'p', 13,37, 13,42}, {'r', 12,40, 8,45}
     };
-    const SDL_FRect strip = { 0.0f, (float)top, (float)TWINK_DISPLAY_WIDTH, (float)TWINK_DISPLAY_MARQUEE_HEIGHT };
+    const SDL_FRect strip = { 0.0f, (float)top, (float)TWINKLE_DISPLAY_WIDTH, (float)TWINKLE_DISPLAY_MARQUEE_HEIGHT };
     const SDL_FRect glass = { 138.0f, (float)(top + 4), 364.0f, 56.0f };
     if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) || !SDL_RenderFillRect(renderer, &strip) ||
         !SDL_SetRenderDrawColor(renderer, 13, 5, 6, 255) || !SDL_RenderFillRect(renderer, &glass)) {
         return false;
     }
 
-    SDL_Vertex vertices[TWINK_MARQUEE_COLUMNS * SDL_arraysize(bars) * 6];
-    int indices[TWINK_MARQUEE_COLUMNS * SDL_arraysize(bars) * 12];
+    SDL_Vertex vertices[TWINKLE_MARQUEE_COLUMNS * SDL_arraysize(bars) * 6];
+    int indices[TWINKLE_MARQUEE_COLUMNS * SDL_arraysize(bars) * 12];
     int count = 0, used = 0;
-    for (int col = 0; col < TWINK_MARQUEE_COLUMNS; ++col) {
-        const char *glyph = twink_segment_glyph(columns[col]);
+    for (int col = 0; col < TWINKLE_MARQUEE_COLUMNS; ++col) {
+        const char *glyph = twinkle_segment_glyph(columns[col]);
         for (int i = 0; i < (int)SDL_arraysize(bars); ++i) {
             bool lit = SDL_strchr(glyph, bars[i].id) != NULL;
             if (!lit && (bars[i].id == 'p' || bars[i].id == 'r')) continue;
@@ -103,4 +103,4 @@ static inline bool twink_draw_marquee_segments(
     return SDL_RenderGeometry(renderer, NULL, vertices, count, indices, used);
 }
 
-#endif /* TWINK_SEGMENTS_H */
+#endif /* TWINKLE_SEGMENTS_H */
