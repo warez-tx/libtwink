@@ -2,6 +2,23 @@
 
 Shared Bemani Twinklele hardware and desktop platform library for Beatmania IIDX ports (`doubledix`, `doubledix-2nd`, `doubledix-3rd`, and future Twinklele Styles).
 
+## Retail table verification
+
+`python3 tests/check_retail_tables.py --root PATH` is an opt-in check for desktop-port
+repositories. Each port owns `port/retail-tables.json`, including its retail
+EXE SHA-1 and each covered C initializer's source, symbol, PSX address, count
+and layout. `--exe PATH` overrides the default `assets/FIREBALL.EXE`.
+
+The checker handles flat literal arrays: scalar little-endian integer formats
+`b/B`, `h/H`, `i/I` (8/16/32-bit signed/unsigned), `string` for PSX pointers
+to NUL-terminated bytes, and `function` for pointers checked against the
+port's `function_symbols` relink report. Omitted initializers fail even if
+the C compiler would zero-fill the rest of the array. This is not a C
+preprocessor and does not verify runtime-loaded tables, host ABI layout, or
+reachability. Keep those checks in the native port tests. No retail binary
+or extracted table data needs to be added to this repository.
+
+
 ## Modules
 
 - **`twinkle/pacing.h`**: NTSC 240-line Twinklele VBlank clock (`59.8261 Hz`) and 44.1 kHz audio refill deadline helper (`twinkle_next_deadline`).
