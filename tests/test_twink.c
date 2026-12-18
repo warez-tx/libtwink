@@ -189,10 +189,138 @@ static void test_gpu_prims_and_bmp(void) {
     printf("test_gpu_prims_and_bmp: ok\n");
 }
 
+static void test_dvd_sync_state_machine(void) {
+    TwinkDvd dvd;
+    unsigned prog = 99;
+    int age = 99;
+
+    twink_dvd_reset(&dvd);
+    assert(twink_dvd_frame(&dvd, 0, &prog, &age) == 0);
+    assert(prog == 0 && age == 0);
+
+    /* Stage Gameplay Single Play: seek(7) -> play(100) -> hidden during 112-frame fade -> reveal at 212. */
+    twink_dvd_seek(&dvd, 7);
+    assert(twink_dvd_frame(&dvd, 100, &prog, &age) == 0);
+    twink_dvd_play(&dvd, 100);
+    assert(twink_dvd_frame(&dvd, 150, &prog, &age) == 0); /* overlay still off */
+    twink_dvd_set_visible(&dvd, 1, 212);
+    assert(twink_dvd_frame(&dvd, 213, &prog, &age) == 1);
+    assert(prog == 7 && age == 112);
+
+    /* Double Play reveal (+64 ticks later): playback clock was not reset by overlay switch. */
+    twink_dvd_set_visible(&dvd, 0, 213);
+    assert(twink_dvd_frame(&dvd, 250, &prog, &age) == 0);
+    twink_dvd_set_visible(&dvd, 1, 276);
+    assert(twink_dvd_frame(&dvd, 277, &prog, &age) == 1);
+    assert(prog == 7 && age == 176);
+
+    /* Stop clears program and clock. */
+    twink_dvd_stop(&dvd);
+    assert(twink_dvd_frame(&dvd, 278, &prog, &age) == 0);
+    assert(prog == 0 && age == 0);
+
+    /* Attract Intro Card: seek(1) without play() starts at age 0 when unblanked. */
+    twink_dvd_seek(&dvd, 1);
+    twink_dvd_set_visible(&dvd, 1, 500);
+    assert(twink_dvd_frame(&dvd, 501, &prog, &age) == 1);
+    assert(prog == 1 && age == 0);
+    assert(twink_dvd_frame(&dvd, 502, &prog, &age) == 1);
+    assert(prog == 1 && age == 1);
+
+    printf("test_dvd_sync_state_machine: ok\n");
+}
+
+static void put_rf5c_field(uint8_t *p, int offset, int count, uint32_t value) {
+    for (int i = count - 1; i >= 0; i--) {
+        p[(offset + i) ^ 1] = (uint8_t)(value & 0xffu);
+        value >>= 8;
+    }
+}
+
+static void test_audio_song_cache(void) {
+    /* Build a compact synthetic Twinkle RF5C400 HDD image with 4 songs (IDs 3..6). */
+    TwinkAudioConfig cfg = twink_audio_default_config();
+    cfg.system_sector = 0;
+    cfg.system_size = 0x10000u;
+    cfg.system_payload_offset = 0x1000u;
+    cfg.song_base_sector = 0x80u;      /* 0x10000 bytes */
+    cfg.song_sector_stride = 0x40u;    /* 0x8000 bytes per song */
+    cfg.song_payload_offset = 0x6000u; /* chart table at 0x2000..0x6000, PCM at 0x6000..0x8000 */
+    cfg.chart_table_offset = 0x2000u;
+    cfg.read_header_geometry = 0;
+    cfg.song_cache_slots = 3;
+
+    const size_t total_size = (size_t)(cfg.song_base_sector + 4u * cfg.song_sector_stride) * 512u;
+    uint8_t *img = (uint8_t *)calloc(1, total_size);
+    assert(img != NULL);
+
+    /* System bank sample 1: short positive pulse. */
+    put_rf5c_field(img, 2, 2, 44100u);
+    put_rf5c_field(img, 5, 1, 64u);
+    put_rf5c_field(img, 6, 3, 0u);
+    put_rf5c_field(img, 9, 3, 63u);
+    int16_t *sys_pcm = (int16_t *)(img + cfg.system_payload_offset);
+    for (int i = 0; i < 64; i++) sys_pcm[i] = 4000;
+
+    /* Four song banks (IDs 3, 4, 5, 6), each with unique chart marker + unique PCM amplitude. */
+    for (unsigned song = 3; song <= 6; song++) {
+        uint8_t *base = img + (size_t)(cfg.song_base_sector + (song - 3u) * cfg.song_sector_stride) * 512u;
+        put_rf5c_field(base, 2, 2, 44100u);
+        put_rf5c_field(base, 5, 1, 64u);
+        put_rf5c_field(base, 6, 3, 0u);
+        put_rf5c_field(base, 9, 3, 127u);
+        memset(base + cfg.chart_table_offset, (int)(0xA0u + song), TWINK_AUDIO_CHART_PAGE_SIZE);
+        int16_t *pcm = (int16_t *)(base + cfg.song_payload_offset);
+        for (int i = 0; i < 128; i++) pcm[i] = (int16_t)(song * 1000);
+    }
+
+    const char *path = "build/test_hdd.img";
+    FILE *f = fopen(path, "wb");
+    assert(f != NULL);
+    assert(fwrite(img, 1, total_size, f) == total_size);
+    fclose(f);
+    free(img);
+
+    TwinkAudio *a = twink_audio_create(&cfg);
+    assert(a != NULL);
+    assert(twink_audio_open_disk(a, path) == 1);
+    assert(twink_audio_is_system_bank(a) == 1);
+
+    /* Prefetch song 4 while system bank stays active and voices stay alive. */
+    twink_audio_trigger(a, 1);
+    assert(twink_audio_active_voices(a) == 1);
+    assert(twink_audio_prefetch_song(a, 4) == 1);
+    assert(twink_audio_is_system_bank(a) == 1);
+    assert(twink_audio_active_voices(a) == 1);
+
+    /* Load song 4 (cache hit), then songs 3, 5, 6 (LRU eviction across 3 slots). */
+    uint8_t chart[TWINK_AUDIO_CHART_PAGE_SIZE];
+    assert(twink_audio_load_song(a, 4, 0, chart) == 1);
+    assert(twink_audio_is_system_bank(a) == 0);
+    assert(chart[0] == 0xA4u && chart[TWINK_AUDIO_CHART_PAGE_SIZE - 1] == 0xA4u);
+
+    assert(twink_audio_load_song(a, 3, 0, chart) == 1);
+    assert(chart[0] == 0xA3u);
+    assert(twink_audio_load_song(a, 5, 0, chart) == 1);
+    assert(chart[0] == 0xA5u);
+    assert(twink_audio_load_song(a, 6, 0, chart) == 1);
+    assert(chart[0] == 0xA6u);
+
+    /* Command 0x08 restores system bank cleanly. */
+    twink_audio_command(a, 0x08u);
+    assert(twink_audio_is_system_bank(a) == 1);
+
+    twink_audio_destroy(a);
+    remove(path);
+    printf("test_audio_song_cache: ok\n");
+}
+
 int main(void) {
     test_pacing();
     test_audio_loop_dedup_and_stereo();
     test_io_marquee_and_backup();
     test_gpu_prims_and_bmp();
+    test_dvd_sync_state_machine();
+    test_audio_song_cache();
     return 0;
 }

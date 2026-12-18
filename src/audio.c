@@ -24,9 +24,8 @@ typedef struct {
 
 enum {
     BANK_SYSTEM = 0,
-    BANK_SONG = 1,
-    BANK_CUSTOM = 2,
-    BANK_COUNT = 3
+    BANK_CUSTOM = 1,
+    BANK_COUNT = 2
 };
 
 typedef struct {
@@ -35,12 +34,22 @@ typedef struct {
     TwinkSample samples[TWINK_AUDIO_MAX_SAMPLES];
 } TwinkBank;
 
+typedef struct {
+    TwinkBank bank;
+    unsigned song;
+    uint64_t lru_stamp;
+} TwinkSongCacheSlot;
+
 struct TwinkAudio {
     TwinkAudioConfig cfg;
     FILE *disk;
     uint32_t song_base_sector;
     uint32_t song_sector_stride;
+    int song_cache_count;
+    uint64_t song_cache_clock;
     TwinkBank banks[BANK_COUNT];
+    TwinkSongCacheSlot song_cache[TWINK_AUDIO_MAX_SONG_CACHE];
+    int active_song_slot;
     TwinkSample synth[TWINK_AUDIO_SYNTH_SAMPLES + 1];
     const TwinkSample *active;
     int active_limit;
@@ -74,6 +83,7 @@ TwinkAudioConfig twink_audio_default_config(void) {
     cfg.song_payload_offset = 0x100000u;
     cfg.chart_table_offset = 0x2000u;
     cfg.read_header_geometry = 1;
+    cfg.song_cache_slots = 3;
     return cfg;
 }
 
@@ -83,6 +93,11 @@ TwinkAudio *twink_audio_create(const TwinkAudioConfig *config) {
     audio->cfg = config ? *config : twink_audio_default_config();
     audio->song_base_sector = audio->cfg.song_base_sector;
     audio->song_sector_stride = audio->cfg.song_sector_stride;
+    int slots = audio->cfg.song_cache_slots;
+    if (slots <= 0) slots = 1;
+    if (slots > TWINK_AUDIO_MAX_SONG_CACHE) slots = TWINK_AUDIO_MAX_SONG_CACHE;
+    audio->song_cache_count = slots;
+    audio->active_song_slot = -1;
     audio->active = audio->synth;
     audio->active_limit = TWINK_AUDIO_SYNTH_SAMPLES;
     return audio;
@@ -111,6 +126,9 @@ void twink_audio_destroy(TwinkAudio *audio) {
     }
     for (int b = 0; b < BANK_COUNT; b++) {
         free_bank_samples(&audio->banks[b]);
+    }
+    for (int s = 0; s < TWINK_AUDIO_MAX_SONG_CACHE; s++) {
+        free_bank_samples(&audio->song_cache[s].bank);
     }
     free(audio);
 }
@@ -147,12 +165,11 @@ int twink_audio_init_synth(TwinkAudio *audio) {
     return 1;
 }
 
-static int read_rf5c_bank(TwinkAudio *audio, int bank_index, uint64_t sector) {
-    TwinkBank *bank = &audio->banks[bank_index];
-    uint32_t size = (bank_index == BANK_SYSTEM)
+static int read_rf5c_bank(TwinkAudio *audio, TwinkBank *bank, int is_system, uint64_t sector) {
+    uint32_t size = is_system
         ? audio->cfg.system_size
         : audio->song_sector_stride * 512u;
-    uint32_t payload = (bank_index == BANK_SYSTEM)
+    uint32_t payload = is_system
         ? audio->cfg.system_payload_offset
         : audio->cfg.song_payload_offset;
     if (size <= payload) return 0;
@@ -176,7 +193,7 @@ static int read_rf5c_bank(TwinkAudio *audio, int bank_index, uint64_t sector) {
         }
     }
 
-    int max_records = (bank_index == BANK_SYSTEM) ? 255 : (4096 / 18);
+    int max_records = is_system ? 255 : (4096 / 18);
     for (int id = 1; id <= max_records && id < TWINK_AUDIO_MAX_SAMPLES; id++) {
         const uint8_t *p = bank->data + (id - 1) * 18;
         uint32_t rate = rf5c_field(p, 2, 2);
@@ -235,7 +252,7 @@ int twink_audio_open_disk(TwinkAudio *audio, const char *path) {
         }
     }
 
-    if (!read_rf5c_bank(audio, BANK_SYSTEM, audio->cfg.system_sector)) {
+    if (!read_rf5c_bank(audio, &audio->banks[BANK_SYSTEM], 1, audio->cfg.system_sector)) {
         fclose(audio->disk);
         audio->disk = NULL;
         return 0;
@@ -269,6 +286,7 @@ int twink_audio_set_sample(TwinkAudio *audio, int id, const int16_t *pcm,
         interleaved ? 1 : 0,
         1
     };
+    audio->active_song_slot = -1;
     audio->active = audio->banks[BANK_CUSTOM].samples;
     audio->active_limit = 255;
     return 1;
@@ -277,6 +295,7 @@ int twink_audio_set_sample(TwinkAudio *audio, int id, const int16_t *pcm,
 void twink_audio_select_system_bank(TwinkAudio *audio) {
     if (!audio) return;
     memset(audio->voices, 0, sizeof(audio->voices));
+    audio->active_song_slot = -1;
     if (audio->banks[BANK_SYSTEM].data) {
         audio->active = audio->banks[BANK_SYSTEM].samples;
         audio->active_limit = 255;
@@ -288,23 +307,55 @@ void twink_audio_select_system_bank(TwinkAudio *audio) {
 
 int twink_audio_is_system_bank(const TwinkAudio *audio) {
     if (!audio) return 1;
-    return audio->active != audio->banks[BANK_SONG].samples;
+    return audio->active_song_slot < 0;
+}
+
+static int find_or_load_song_slot(TwinkAudio *audio, unsigned song, int allow_evict_active) {
+    for (int i = 0; i < audio->song_cache_count; i++) {
+        if (audio->song_cache[i].song == song && audio->song_cache[i].bank.data) {
+            audio->song_cache[i].lru_stamp = ++audio->song_cache_clock;
+            return i;
+        }
+    }
+    int victim = -1;
+    for (int i = 0; i < audio->song_cache_count; i++) {
+        if (!allow_evict_active && i == audio->active_song_slot) continue;
+        if (victim < 0 || audio->song_cache[i].lru_stamp < audio->song_cache[victim].lru_stamp) {
+            victim = i;
+        }
+    }
+    if (victim < 0) victim = 0;
+    uint64_t sector = (uint64_t)audio->song_base_sector +
+                      (uint64_t)(song - 3u) * (uint64_t)audio->song_sector_stride;
+    if (!read_rf5c_bank(audio, &audio->song_cache[victim].bank, 0, sector)) {
+        audio->song_cache[victim].song = 0;
+        return -1;
+    }
+    audio->song_cache[victim].song = song;
+    audio->song_cache[victim].lru_stamp = ++audio->song_cache_clock;
+    return victim;
+}
+
+int twink_audio_prefetch_song(TwinkAudio *audio, unsigned song) {
+    if (!audio || !audio->disk) return 0;
+    if (song < 3 || song > 255) return -1;
+    return find_or_load_song_slot(audio, song, 0) >= 0 ? 1 : -1;
 }
 
 int twink_audio_load_song(TwinkAudio *audio, unsigned song, unsigned variant, void *chart_out) {
     if (!audio || !audio->disk) return 0;
     if (variant > 3 || song < 3 || song > 255) return -1;
     memset(audio->voices, 0, sizeof(audio->voices));
-    uint64_t sector = (uint64_t)audio->song_base_sector +
-                      (uint64_t)(song - 3u) * (uint64_t)audio->song_sector_stride;
-    if (!read_rf5c_bank(audio, BANK_SONG, sector)) return -1;
+    int slot = find_or_load_song_slot(audio, song, 1);
+    if (slot < 0) return -1;
     if (chart_out) {
-        const uint8_t *page = audio->banks[BANK_SONG].data +
+        const uint8_t *page = audio->song_cache[slot].bank.data +
                               audio->cfg.chart_table_offset +
                               variant * TWINK_AUDIO_CHART_PAGE_SIZE;
         memcpy(chart_out, page, TWINK_AUDIO_CHART_PAGE_SIZE);
     }
-    audio->active = audio->banks[BANK_SONG].samples;
+    audio->active_song_slot = slot;
+    audio->active = audio->song_cache[slot].bank.samples;
     audio->active_limit = 255;
     return 1;
 }

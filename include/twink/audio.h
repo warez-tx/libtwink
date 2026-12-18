@@ -13,7 +13,8 @@ enum {
     TWINK_AUDIO_VOICES = 64,
     TWINK_AUDIO_MAX_SAMPLES = 256,
     TWINK_AUDIO_CHART_PAGE_SIZE = 0x4000,
-    TWINK_AUDIO_SYNTH_SAMPLES = 32
+    TWINK_AUDIO_SYNTH_SAMPLES = 32,
+    TWINK_AUDIO_MAX_SONG_CACHE = 4
 };
 
 /* Per-game Twinkle sound HDD layout parameters.
@@ -28,6 +29,7 @@ typedef struct TwinkAudioConfig {
     uint32_t song_payload_offset;
     uint32_t chart_table_offset;
     int read_header_geometry; /* If non-zero, read song base/stride from HDD header bytes 34..41 when valid. */
+    int song_cache_slots;     /* LRU song-bank cache slots (1..TWINK_AUDIO_MAX_SONG_CACHE; default 3). */
 } TwinkAudioConfig;
 
 typedef struct TwinkAudio TwinkAudio;
@@ -54,7 +56,11 @@ int twink_audio_set_sample(TwinkAudio *audio, int id, const int16_t *pcm,
 void twink_audio_select_system_bank(TwinkAudio *audio);
 int twink_audio_is_system_bank(const TwinkAudio *audio);
 
-/* Load a song bank + optional 16 KiB chart page (variant 0..3) from the open HDD image.
+/* Pre-load a song bank into the LRU cache without switching active bank or silencing voices.
+ * Returns 1 on success (or cache hit), 0 if no disk is open, -1 on error. */
+int twink_audio_prefetch_song(TwinkAudio *audio, unsigned song);
+
+/* Load a song bank (using LRU cache if present) + optional 16 KiB chart page (variant 0..3).
  * Returns 1 on success, 0 if no disk is open, -1 on invalid song/variant or read error. */
 int twink_audio_load_song(TwinkAudio *audio, unsigned song, unsigned variant, void *chart_out);
 

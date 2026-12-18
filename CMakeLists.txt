@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(libtwink VERSION 0.1.0 LANGUAGES C)
+project(libtwink VERSION 0.2.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 
@@ -11,6 +11,8 @@ add_library(twink STATIC
     src/audio.c
     src/gpu.c
     src/io.c
+    src/dvd.c
+    src/movie.c
 )
 
 add_library(twink::twink ALIAS twink)
@@ -29,13 +31,41 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(twink PUBLIC m)
 endif()
 
+option(TWINK_ENABLE_FFMPEG "Enable FFmpeg MPEG-1 VCD/DVD video decoding if available" ON)
+if(TWINK_ENABLE_FFMPEG)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavutil libswscale)
+        if(FFMPEG_FOUND)
+            target_compile_definitions(twink PRIVATE TWINK_WITH_FFMPEG)
+            target_link_libraries(twink PUBLIC PkgConfig::FFMPEG)
+        endif()
+    endif()
+endif()
+
+option(TWINK_BUILD_DESKTOP "Build optional SDL3 desktop shell target (twink::desktop)" OFF)
+set(TWINK_INSTALL_TARGETS twink)
+if(TWINK_BUILD_DESKTOP)
+    find_package(SDL3 REQUIRED)
+    add_library(twink_desktop STATIC
+        src/display.c
+        src/desktop.c
+    )
+    add_library(twink::desktop ALIAS twink_desktop)
+    target_link_libraries(twink_desktop PUBLIC twink::twink SDL3::SDL3)
+    target_compile_options(twink_desktop PRIVATE
+        $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>
+    )
+    list(APPEND TWINK_INSTALL_TARGETS twink_desktop)
+endif()
+
 set(PREFIX "${CMAKE_INSTALL_PREFIX}")
 set(LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
 set(INCLUDEDIR "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
 set(VERSION "${PROJECT_VERSION}")
 configure_file(libtwink.pc.in "${CMAKE_CURRENT_BINARY_DIR}/libtwink.pc" @ONLY)
 
-install(TARGETS twink
+install(TARGETS ${TWINK_INSTALL_TARGETS}
     EXPORT twinkTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
 )
