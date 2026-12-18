@@ -44,8 +44,8 @@ static int parse_args(int argc, char **argv, TwinkleDesktopOptions *opts) {
             opts->show_device_check = 1;
         } else if (strcmp(argv[i], "--marquee") == 0) {
             opts->show_marquee = true;
-        } else if (strcmp(argv[i], "--no-marquee") == 0) {
-            opts->show_marquee = false;
+        } else if (strcmp(argv[i], "--float") == 0) {
+            opts->float_window = true;
         } else if (strcmp(argv[i], "--unlock-all") == 0) {
             opts->unlock_all = 1;
         } else if (strcmp(argv[i], "--autoplay") == 0 ||
@@ -101,8 +101,10 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     int height = opts.show_marquee ? TWINKLE_DISPLAY_HEIGHT : TWINKLE_DISPLAY_GAME_HEIGHT;
     const char *title = app->window_title ? app->window_title : "Bemani Twinklele";
 
+    SDL_WindowFlags win_flags = SDL_WINDOW_RESIZABLE |
+        (opts.float_window ? SDL_WINDOW_ALWAYS_ON_TOP : 0);
     if (!SDL_CreateWindowAndRenderer(title, TWINKLE_DISPLAY_WIDTH, height,
-                                     SDL_WINDOW_RESIZABLE, &window, &renderer) ||
+                                     win_flags, &window, &renderer) ||
         !SDL_SetRenderLogicalPresentation(renderer, TWINKLE_DISPLAY_WIDTH, height,
                                           SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
         !(display = twinkle_display_create(renderer, opts.video_dir, app->video_prefix))) {
