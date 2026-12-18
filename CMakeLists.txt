@@ -13,6 +13,7 @@ add_library(twink STATIC
     src/io.c
     src/dvd.c
     src/movie.c
+    src/cli.c
 )
 
 add_library(twink::twink ALIAS twink)

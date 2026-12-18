@@ -4,27 +4,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "twinkle/cli.h"
 #include "twinkle/display.h"
 #include "twinkle/io.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* Standard CLI options parsed by twinkle_desktop_run(). */
-typedef struct TwinkleDesktopOptions {
-    int show_device_check;
-    bool show_marquee;
-    bool float_window;
-    int unlock_all;
-    int autoplay;
-    int song_select_timeout;
-    const char *program_dir;
-    const char *exe_path;
-    const char *sound_hdd;
-    const char *video_dir;
-    const char *frames_dir;
-} TwinkleDesktopOptions;
 
 /* Per-frame output returned by the game's step callback. */
 typedef struct TwinkleFrame {
@@ -47,7 +33,7 @@ typedef struct TwinkleDesktopApp {
     void (*shutdown)(void *userdata);
 } TwinkleDesktopApp;
 
-/* Parse standard Twinklele CLI flags, open SDL3 window/audio/display, run the
+/* Parse standard Twinkle CLI flags, open SDL3 window/audio/display, run the
  * NTSC 59.8261 Hz audio-paced loop, and tear down cleanly. Returns process exit code. */
 int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv);
 

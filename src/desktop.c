@@ -37,52 +37,13 @@ static void maybe_capture_frame(CaptureTracker *tr, const char *frames_dir,
     }
 }
 
-static int parse_args(int argc, char **argv, TwinkleDesktopOptions *opts) {
-    memset(opts, 0, sizeof(*opts));
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--show-device-check") == 0) {
-            opts->show_device_check = 1;
-        } else if (strcmp(argv[i], "--marquee") == 0) {
-            opts->show_marquee = true;
-        } else if (strcmp(argv[i], "--float") == 0) {
-            opts->float_window = true;
-        } else if (strcmp(argv[i], "--unlock-all") == 0) {
-            opts->unlock_all = 1;
-        } else if (strcmp(argv[i], "--autoplay") == 0 ||
-                   strcmp(argv[i], "--perfect-great") == 0) {
-            opts->autoplay = 1;
-        } else if (strcmp(argv[i], "--song-select-timeout") == 0) {
-            char *end = NULL;
-            const char *value = (i + 1 < argc) ? argv[++i] : "";
-            long seconds = strtol(value, &end, 10);
-            if (seconds < 1 || seconds > 3600 || (end && *end)) {
-                fprintf(stderr, "--song-select-timeout expects 1 to 3600 seconds\n");
-                return 0;
-            }
-            opts->song_select_timeout = (int)seconds;
-        } else if (strcmp(argv[i], "--program") == 0 && i + 1 < argc) {
-            opts->program_dir = argv[++i];
-        } else if (strcmp(argv[i], "--exe") == 0 && i + 1 < argc) {
-            opts->exe_path = argv[++i];
-        } else if (strcmp(argv[i], "--sound-hdd") == 0 && i + 1 < argc) {
-            opts->sound_hdd = argv[++i];
-        } else if (strcmp(argv[i], "--video-dir") == 0 && i + 1 < argc) {
-            opts->video_dir = argv[++i];
-        } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-            opts->frames_dir = argv[++i];
-        } else {
-            fprintf(stderr, "Unknown or incomplete option: %s\n", argv[i]);
-            return 0;
-        }
-    }
-    return 1;
-}
-
 int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     if (!app || !app->step) return 2;
 
     TwinkleDesktopOptions opts;
-    if (!parse_args(argc, argv, &opts)) return 2;
+    TwinkleCliStatus cli = twinkle_cli_parse(argc, argv, &opts);
+    if (cli == TWINKLE_CLI_HELP) return 0;
+    if (cli != TWINKLE_CLI_OK) return 2;
 
     if (app->init && !app->init(app->userdata, &opts)) {
         return 1;
@@ -99,7 +60,7 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     SDL_Renderer *renderer = NULL;
     TwinkleDisplay *display = NULL;
     int height = opts.show_marquee ? TWINKLE_DISPLAY_HEIGHT : TWINKLE_DISPLAY_GAME_HEIGHT;
-    const char *title = app->window_title ? app->window_title : "Bemani Twinklele";
+    const char *title = app->window_title ? app->window_title : "Bemani Twinkle";
 
     SDL_WindowFlags win_flags = SDL_WINDOW_RESIZABLE |
         (opts.float_window ? SDL_WINDOW_ALWAYS_ON_TOP : 0);
@@ -107,7 +68,7 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
                                      win_flags, &window, &renderer) ||
         !SDL_SetRenderLogicalPresentation(renderer, TWINKLE_DISPLAY_WIDTH, height,
                                           SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
-        !(display = twinkle_display_create(renderer, opts.video_dir, app->video_prefix))) {
+        !(display = twinkle_display_create(renderer, opts.no_video ? NULL : opts.video_dir, app->video_prefix))) {
         fprintf(stderr, "SDL window/display setup failed: %s\n", SDL_GetError());
         twinkle_display_destroy(display);
         if (renderer) SDL_DestroyRenderer(renderer);
@@ -116,6 +77,8 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
         if (app->shutdown) app->shutdown(app->userdata);
         return 1;
     }
+    float aspect = (float)TWINKLE_DISPLAY_WIDTH / (float)height;
+    SDL_SetWindowAspectRatio(window, aspect, aspect);
 
     const SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, TWINKLE_AUDIO_RATE };
     SDL_AudioStream *audio = SDL_OpenAudioDeviceStream(
@@ -141,6 +104,8 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) {
                 running = 0;
+            } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                held = 0;
             } else if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
                 if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
                     if (ev.key.scancode == SDL_SCANCODE_ESCAPE) running = 0;
