@@ -1,4 +1,4 @@
-#include "twink/io.h"
+#include "twinkle/io.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -7,20 +7,20 @@
 #include <windows.h>
 #endif
 
-void twink_io_reset(TwinkIoState *io) {
+void twinkle_io_reset(TwinkleIoState *io) {
     if (!io) return;
     memset(io, 0, sizeof(*io));
-    memset(io->marquee.columns, ' ', TWINK_MARQUEE_COLUMNS);
-    io->marquee.columns[TWINK_MARQUEE_COLUMNS] = '\0';
+    memset(io->marquee.columns, ' ', TWINKLE_MARQUEE_COLUMNS);
+    io->marquee.columns[TWINKLE_MARQUEE_COLUMNS] = '\0';
 }
 
-int twink_io_panel_command(TwinkIoState *io, uint16_t cmd) {
+int twinkle_io_panel_command(TwinkleIoState *io, uint16_t cmd) {
     if (!io) return 0;
-    /* 0x1000 packets write the 9-column Twinkle 14-segment cabinet marquee LEDs. */
+    /* 0x1000 packets write the 9-column Twinklele 14-segment cabinet marquee LEDs. */
     if ((cmd & 0xf000u) == 0x1000u) {
         int col = (int)((cmd >> 8) & 0x0fu);
         char ch = (char)(cmd & 0xffu);
-        if (col < TWINK_MARQUEE_COLUMNS) {
+        if (col < TWINKLE_MARQUEE_COLUMNS) {
             io->marquee.columns[col] = ch ? ch : ' ';
         }
         return 1;
@@ -28,7 +28,7 @@ int twink_io_panel_command(TwinkIoState *io, uint16_t cmd) {
     return 0;
 }
 
-void twink_io_update_input(TwinkIoState *io, uint32_t keys, int tt_delta_1p, int tt_delta_2p) {
+void twinkle_io_update_input(TwinkleIoState *io, uint32_t keys, int tt_delta_1p, int tt_delta_2p) {
     if (!io) return;
     io->prev_keys = io->held_keys;
     io->held_keys = keys;
@@ -37,7 +37,7 @@ void twink_io_update_input(TwinkIoState *io, uint32_t keys, int tt_delta_1p, int
     io->turntable_pos[1] = (uint8_t)(io->turntable_pos[1] + tt_delta_2p);
 }
 
-int twink_backup_load(const char *path, void *buf, size_t size, int *loaded_out) {
+int twinkle_backup_load(const char *path, void *buf, size_t size, int *loaded_out) {
     if (loaded_out) *loaded_out = 0;
     if (!path || !buf || !size) return 0;
     FILE *f = fopen(path, "rb");
@@ -55,7 +55,7 @@ int twink_backup_load(const char *path, void *buf, size_t size, int *loaded_out)
     return 1;
 }
 
-int twink_backup_save(const char *path, const void *buf, size_t size) {
+int twinkle_backup_save(const char *path, const void *buf, size_t size) {
     if (!path || !buf || !size) return 0;
     char tmp[4096];
     int len = snprintf(tmp, sizeof(tmp), "%s.tmp", path);

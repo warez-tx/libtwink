@@ -1,4 +1,4 @@
-#include "twink/gpu.h"
+#include "twinkle/gpu.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +15,7 @@ enum {
 typedef struct {
     int next;
     int x, y, w, h, u, v, source_w, source_h;
-    TwinkTexPage page;
+    TwinkleTexPage page;
     const uint8_t *clut;
     uint32_t attr;
     int r, g, b;
@@ -34,23 +34,23 @@ typedef struct {
 } RectPacket;
 
 typedef struct {
-    TwinkTexPage page;
+    TwinkleTexPage page;
     const uint8_t *clut;
     uint8_t *owned;
 } TimSlot;
 
-struct TwinkGpu {
-    uint8_t *palettes[TWINK_GPU_MAX_PALETTES];
-    TwinkTexPage pages[TWINK_GPU_MAX_PAGES];
-    TimSlot tims[TWINK_GPU_MAX_TIMS];
+struct TwinkleGpu {
+    uint8_t *palettes[TWINKLE_GPU_MAX_PALETTES];
+    TwinkleTexPage pages[TWINKLE_GPU_MAX_PAGES];
+    TimSlot tims[TWINKLE_GPU_MAX_TIMS];
     uint8_t *owned_archives[MAX_ARCHIVES];
     int owned_archive_count;
 
     /* PSX ordering table: encoded index = (kind << 16) | slot, 0 = empty.
      * Later inserts at equal priority draw first (LIFO per priority). */
-    int heads[TWINK_GPU_OT_LEVELS];
-    SpritePacket sprites[TWINK_GPU_MAX_SPRITES + 1];
-    LinePacket lines[TWINK_GPU_MAX_LINES + 1];
+    int heads[TWINKLE_GPU_OT_LEVELS];
+    SpritePacket sprites[TWINKLE_GPU_MAX_SPRITES + 1];
+    LinePacket lines[TWINKLE_GPU_MAX_LINES + 1];
     RectPacket rects[MAX_RECTS + 1];
     int sprite_count;
     int line_count;
@@ -68,24 +68,24 @@ static int encode_node(int kind, int idx) {
     return (kind << 16) | idx;
 }
 
-TwinkGpu *twink_gpu_create(void) {
-    TwinkGpu *gpu = (TwinkGpu *)calloc(1, sizeof(*gpu));
+TwinkleGpu *twinkle_gpu_create(void) {
+    TwinkleGpu *gpu = (TwinkleGpu *)calloc(1, sizeof(*gpu));
     if (gpu) gpu->visible = 1;
     return gpu;
 }
 
-void twink_gpu_destroy(TwinkGpu *gpu) {
+void twinkle_gpu_destroy(TwinkleGpu *gpu) {
     if (!gpu) return;
     for (int i = 0; i < gpu->owned_archive_count; i++) {
         free(gpu->owned_archives[i]);
     }
-    for (int i = 0; i < TWINK_GPU_MAX_TIMS; i++) {
+    for (int i = 0; i < TWINKLE_GPU_MAX_TIMS; i++) {
         free(gpu->tims[i].owned);
     }
     free(gpu);
 }
 
-void twink_gpu_begin_frame(TwinkGpu *gpu) {
+void twinkle_gpu_begin_frame(TwinkleGpu *gpu) {
     if (!gpu) return;
     memset(gpu->heads, 0, sizeof(gpu->heads));
     gpu->sprite_count = 0;
@@ -93,15 +93,15 @@ void twink_gpu_begin_frame(TwinkGpu *gpu) {
     gpu->rect_count = 0;
 }
 
-void twink_gpu_set_visible(TwinkGpu *gpu, int enabled) {
+void twinkle_gpu_set_visible(TwinkleGpu *gpu, int enabled) {
     if (gpu) gpu->visible = enabled ? 1 : 0;
 }
 
-int twink_gpu_is_visible(const TwinkGpu *gpu) {
+int twinkle_gpu_is_visible(const TwinkleGpu *gpu) {
     return gpu ? gpu->visible : 0;
 }
 
-int twink_gpu_parse_mgp(TwinkGpu *gpu, uint8_t *data, size_t size, int is_palette_archive) {
+int twinkle_gpu_parse_mgp(TwinkleGpu *gpu, uint8_t *data, size_t size, int is_palette_archive) {
     if (!gpu || !data || size < 32) return 0;
     uint8_t *p = data;
     while (size >= 32) {
@@ -113,13 +113,13 @@ int twink_gpu_parse_mgp(TwinkGpu *gpu, uint8_t *data, size_t size, int is_palett
             return 0;
         }
         if (is_palette_archive) {
-            if (id >= TWINK_GPU_MAX_PALETTES || format != 2u) return 0;
+            if (id >= TWINKLE_GPU_MAX_PALETTES || format != 2u) return 0;
             gpu->palettes[id] = p + 32;
         } else {
-            if (id >= TWINK_GPU_MAX_PAGES || format > 1u || read_u32(p + 24) != 0x800080u) {
+            if (id >= TWINKLE_GPU_MAX_PAGES || format > 1u || read_u32(p + 24) != 0x800080u) {
                 return 0;
             }
-            gpu->pages[id] = (TwinkTexPage){ p + 32, 128, 128, format == 0u };
+            gpu->pages[id] = (TwinkleTexPage){ p + 32, 128, 128, format == 0u };
         }
         size -= length;
         p += length;
@@ -127,7 +127,7 @@ int twink_gpu_parse_mgp(TwinkGpu *gpu, uint8_t *data, size_t size, int is_palett
     return size == 16 && memcmp(p, "_DATAEND_MGPACK_", 16) == 0;
 }
 
-int twink_gpu_load_mgp_file(TwinkGpu *gpu, const char *path, int is_palette_archive) {
+int twinkle_gpu_load_mgp_file(TwinkleGpu *gpu, const char *path, int is_palette_archive) {
     if (!gpu || !path || gpu->owned_archive_count >= MAX_ARCHIVES) return 0;
     FILE *in = fopen(path, "rb");
     if (!in) return 0;
@@ -147,7 +147,7 @@ int twink_gpu_load_mgp_file(TwinkGpu *gpu, const char *path, int is_palette_arch
     }
     size_t n = fread(buf, 1, (size_t)fsize, in);
     fclose(in);
-    if (n != (size_t)fsize || !twink_gpu_parse_mgp(gpu, buf, n, is_palette_archive)) {
+    if (n != (size_t)fsize || !twinkle_gpu_parse_mgp(gpu, buf, n, is_palette_archive)) {
         free(buf);
         return 0;
     }
@@ -155,8 +155,8 @@ int twink_gpu_load_mgp_file(TwinkGpu *gpu, const char *path, int is_palette_arch
     return 1;
 }
 
-int twink_gpu_parse_tim(TwinkGpu *gpu, int slot, const uint8_t *data, size_t size) {
-    if (!gpu || slot < 0 || slot >= TWINK_GPU_MAX_TIMS || !data || size < 64) return 0;
+int twinkle_gpu_parse_tim(TwinkleGpu *gpu, int slot, const uint8_t *data, size_t size) {
+    if (!gpu || slot < 0 || slot >= TWINKLE_GPU_MAX_TIMS || !data || size < 64) return 0;
     if (read_u32(data) != 16u) return 0;
     uint32_t flags = read_u32(data + 4);
     if (flags != 8u && flags != 9u) return 0;
@@ -172,13 +172,13 @@ int twink_gpu_parse_tim(TwinkGpu *gpu, int slot, const uint8_t *data, size_t siz
     if (w <= 0 || h <= 0 || (size_t)w * (size_t)h != (size - header - 12u) * (size_t)(1 + packed4)) {
         return 0;
     }
-    gpu->tims[slot].page = (TwinkTexPage){ data + header + 12u, w, h, packed4 };
+    gpu->tims[slot].page = (TwinkleTexPage){ data + header + 12u, w, h, packed4 };
     gpu->tims[slot].clut = data + 20u;
     return 1;
 }
 
-int twink_gpu_load_tim_file(TwinkGpu *gpu, int slot, const char *path) {
-    if (!gpu || slot < 0 || slot >= TWINK_GPU_MAX_TIMS || !path) return 0;
+int twinkle_gpu_load_tim_file(TwinkleGpu *gpu, int slot, const char *path) {
+    if (!gpu || slot < 0 || slot >= TWINKLE_GPU_MAX_TIMS || !path) return 0;
     FILE *in = fopen(path, "rb");
     if (!in) return 0;
     if (fseek(in, 0, SEEK_END) != 0) {
@@ -197,7 +197,7 @@ int twink_gpu_load_tim_file(TwinkGpu *gpu, int slot, const char *path) {
     }
     size_t n = fread(buf, 1, (size_t)fsize, in);
     fclose(in);
-    if (n != (size_t)fsize || !twink_gpu_parse_tim(gpu, slot, buf, n)) {
+    if (n != (size_t)fsize || !twinkle_gpu_parse_tim(gpu, slot, buf, n)) {
         free(buf);
         return 0;
     }
@@ -206,38 +206,38 @@ int twink_gpu_load_tim_file(TwinkGpu *gpu, int slot, const char *path) {
     return 1;
 }
 
-int twink_gpu_page_loaded(const TwinkGpu *gpu, int page, int palette) {
-    return gpu && (unsigned)page < TWINK_GPU_MAX_PAGES &&
-           (unsigned)palette < TWINK_GPU_MAX_PALETTES &&
+int twinkle_gpu_page_loaded(const TwinkleGpu *gpu, int page, int palette) {
+    return gpu && (unsigned)page < TWINKLE_GPU_MAX_PAGES &&
+           (unsigned)palette < TWINKLE_GPU_MAX_PALETTES &&
            gpu->pages[page].indices != NULL && gpu->palettes[palette] != NULL;
 }
 
-uint8_t *twink_gpu_palette_data(TwinkGpu *gpu, int palette) {
-    if (!gpu || (unsigned)palette >= TWINK_GPU_MAX_PALETTES) return NULL;
+uint8_t *twinkle_gpu_palette_data(TwinkleGpu *gpu, int palette) {
+    if (!gpu || (unsigned)palette >= TWINKLE_GPU_MAX_PALETTES) return NULL;
     return gpu->palettes[palette];
 }
 
-int twink_gpu_upload_clut_strip(TwinkGpu *gpu, int palette, int x, int width,
+int twinkle_gpu_upload_clut_strip(TwinkleGpu *gpu, int palette, int x, int width,
                                 const uint16_t *colors) {
-    if (!gpu || !colors || (unsigned)palette >= TWINK_GPU_MAX_PALETTES) return 0;
+    if (!gpu || !colors || (unsigned)palette >= TWINKLE_GPU_MAX_PALETTES) return 0;
     uint8_t *row = gpu->palettes[palette];
     if (!row || x < 0 || width <= 0 || x + width > 4096) return 0;
     memcpy(row + (size_t)x * 2u, colors, (size_t)width * 2u);
     return 1;
 }
 
-void twink_gpu_queue_raw_sprite(TwinkGpu *gpu, int priority,
+void twinkle_gpu_queue_raw_sprite(TwinkleGpu *gpu, int priority,
                                 int x, int y, int w, int h,
-                                TwinkTexPage page, const uint8_t *clut,
+                                TwinkleTexPage page, const uint8_t *clut,
                                 int u, int v, uint32_t attr,
                                 int r, int g, int b, int scale_x, int scale_y) {
     if (!gpu || !page.indices || !clut || scale_x <= 0 || scale_y <= 0) return;
     int width = w * scale_x / 4096;
     int height = h * scale_y / 4096;
-    if (width <= 0 || height <= 0 || x >= TWINK_SCREEN_W || y >= TWINK_SCREEN_H ||
+    if (width <= 0 || height <= 0 || x >= TWINKLE_SCREEN_W || y >= TWINKLE_SCREEN_H ||
         x + width <= 0 || y + height <= 0 ||
-        (attr >> 31) || (unsigned)priority >= TWINK_GPU_OT_LEVELS ||
-        gpu->sprite_count >= TWINK_GPU_MAX_SPRITES) {
+        (attr >> 31) || (unsigned)priority >= TWINKLE_GPU_OT_LEVELS ||
+        gpu->sprite_count >= TWINKLE_GPU_MAX_SPRITES) {
         return;
     }
     if (u < 0 || v < 0 || u + w > page.width || v + h > page.height) return;
@@ -251,34 +251,34 @@ void twink_gpu_queue_raw_sprite(TwinkGpu *gpu, int priority,
     gpu->heads[priority] = encode_node(PRIM_SPRITE, idx);
 }
 
-void twink_gpu_queue_sprite(TwinkGpu *gpu, int priority,
+void twinkle_gpu_queue_sprite(TwinkleGpu *gpu, int priority,
                             int x, int y, int w, int h,
                             int page, int u, int v, int palette, int color,
                             uint32_t attr, int r, int g, int b,
                             int scale_x, int scale_y) {
-    if (!twink_gpu_page_loaded(gpu, page, palette)) return;
-    TwinkTexPage src = gpu->pages[page];
+    if (!twinkle_gpu_page_loaded(gpu, page, palette)) return;
+    TwinkleTexPage src = gpu->pages[page];
     if (color < 0 || color + (src.packed4 ? 16 : 256) > 4096) return;
-    twink_gpu_queue_raw_sprite(gpu, priority, x, y, w, h, src,
+    twinkle_gpu_queue_raw_sprite(gpu, priority, x, y, w, h, src,
                                gpu->palettes[palette] + (size_t)color * 2u,
                                u, v, attr, r, g, b, scale_x, scale_y);
 }
 
-void twink_gpu_queue_tim_sprite(TwinkGpu *gpu, int priority,
+void twinkle_gpu_queue_tim_sprite(TwinkleGpu *gpu, int priority,
                                 int slot, int x, int y, int w, int h,
                                 int u, int v, uint32_t attr,
                                 int r, int g, int b, int scale_x, int scale_y) {
-    if (!gpu || (unsigned)slot >= TWINK_GPU_MAX_TIMS || !gpu->tims[slot].page.indices) return;
-    twink_gpu_queue_raw_sprite(gpu, priority, x, y, w, h,
+    if (!gpu || (unsigned)slot >= TWINKLE_GPU_MAX_TIMS || !gpu->tims[slot].page.indices) return;
+    twinkle_gpu_queue_raw_sprite(gpu, priority, x, y, w, h,
                                gpu->tims[slot].page, gpu->tims[slot].clut,
                                u, v, attr, r, g, b, scale_x, scale_y);
 }
 
-void twink_gpu_queue_line(TwinkGpu *gpu, int priority,
+void twinkle_gpu_queue_line(TwinkleGpu *gpu, int priority,
                           int x0, int y0, int x1, int y1,
                           uint8_t r, uint8_t g, uint8_t b) {
-    if (!gpu || (unsigned)priority >= TWINK_GPU_OT_LEVELS ||
-        gpu->line_count >= TWINK_GPU_MAX_LINES) {
+    if (!gpu || (unsigned)priority >= TWINKLE_GPU_OT_LEVELS ||
+        gpu->line_count >= TWINKLE_GPU_MAX_LINES) {
         return;
     }
     int idx = ++gpu->line_count;
@@ -288,10 +288,10 @@ void twink_gpu_queue_line(TwinkGpu *gpu, int priority,
     gpu->heads[priority] = encode_node(PRIM_LINE, idx);
 }
 
-void twink_gpu_queue_rect(TwinkGpu *gpu, int priority,
+void twinkle_gpu_queue_rect(TwinkleGpu *gpu, int priority,
                           int x, int y, int w, int h,
                           uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    if (!gpu || (unsigned)priority >= TWINK_GPU_OT_LEVELS ||
+    if (!gpu || (unsigned)priority >= TWINKLE_GPU_OT_LEVELS ||
         w <= 0 || h <= 0 || gpu->rect_count >= MAX_RECTS) {
         return;
     }
@@ -302,9 +302,9 @@ void twink_gpu_queue_rect(TwinkGpu *gpu, int priority,
     gpu->heads[priority] = encode_node(PRIM_RECT, idx);
 }
 
-int twink_gpu_sprite_count(const TwinkGpu *gpu) { return gpu ? gpu->sprite_count : 0; }
-int twink_gpu_line_count(const TwinkGpu *gpu) { return gpu ? gpu->line_count : 0; }
-int twink_gpu_prim_count(const TwinkGpu *gpu) {
+int twinkle_gpu_sprite_count(const TwinkleGpu *gpu) { return gpu ? gpu->sprite_count : 0; }
+int twinkle_gpu_line_count(const TwinkleGpu *gpu) { return gpu ? gpu->line_count : 0; }
+int twinkle_gpu_prim_count(const TwinkleGpu *gpu) {
     return gpu ? (gpu->sprite_count + gpu->line_count + gpu->rect_count) : 0;
 }
 
@@ -325,12 +325,12 @@ static int psx_blend_channel(int c5, int light, int bg, int blend) {
 static void blit_sprite(uint32_t *pixels, const SpritePacket *s) {
     for (int y = 0; y < s->h; y++) {
         int row = s->y + y;
-        if ((unsigned)row >= TWINK_SCREEN_H) continue;
+        if ((unsigned)row >= TWINKLE_SCREEN_H) continue;
         int sy = (s->h == s->source_h) ? y : (y * s->source_h / s->h);
         int v = s->v + ((s->attr & (1u << 22)) ? (s->source_h - 1 - sy) : sy);
         for (int x = 0; x < s->w; x++) {
             int col = s->x + x;
-            if ((unsigned)col >= TWINK_SCREEN_W) continue;
+            if ((unsigned)col >= TWINKLE_SCREEN_W) continue;
             int sx = (s->w == s->source_w) ? x : (x * s->source_w / s->w);
             int u = s->u + ((s->attr & (1u << 23)) ? (s->source_w - 1 - sx) : sx);
             int index = v * s->page.width + u;
@@ -342,7 +342,7 @@ static void blit_sprite(uint32_t *pixels, const SpritePacket *s) {
             int blend = ((c & 0x8000) && (s->attr & (1u << 30)))
                 ? (int)((s->attr >> 28) & 3u)
                 : -1;
-            uint32_t *p = &pixels[row * TWINK_SCREEN_W + col];
+            uint32_t *p = &pixels[row * TWINKLE_SCREEN_W + col];
             int r = psx_blend_channel(c & 31, s->r, (int)(*p >> 16), blend);
             int g = psx_blend_channel((c >> 5) & 31, s->g, (int)(*p >> 8), blend);
             int b = psx_blend_channel((c >> 10) & 31, s->b, (int)(*p), blend);
@@ -361,8 +361,8 @@ static void draw_line(uint32_t *pixels, const LinePacket *l) {
     for (int i = 0; i <= len; i++) {
         int x = l->x0 + i * dx / len;
         int y = l->y0 + i * dy / len;
-        if ((unsigned)x < TWINK_SCREEN_W && (unsigned)y < TWINK_SCREEN_H) {
-            pixels[y * TWINK_SCREEN_W + x] = color;
+        if ((unsigned)x < TWINKLE_SCREEN_W && (unsigned)y < TWINKLE_SCREEN_H) {
+            pixels[y * TWINKLE_SCREEN_W + x] = color;
         }
     }
 }
@@ -370,10 +370,10 @@ static void draw_line(uint32_t *pixels, const LinePacket *l) {
 static void draw_rect(uint32_t *pixels, const RectPacket *r) {
     int x0 = r->x0 < 0 ? 0 : r->x0;
     int y0 = r->y0 < 0 ? 0 : r->y0;
-    int x1 = r->x1 > TWINK_SCREEN_W ? TWINK_SCREEN_W : r->x1;
-    int y1 = r->y1 > TWINK_SCREEN_H ? TWINK_SCREEN_H : r->y1;
+    int x1 = r->x1 > TWINKLE_SCREEN_W ? TWINKLE_SCREEN_W : r->x1;
+    int y1 = r->y1 > TWINKLE_SCREEN_H ? TWINKLE_SCREEN_H : r->y1;
     for (int y = y0; y < y1; y++) {
-        uint32_t *row = &pixels[y * TWINK_SCREEN_W];
+        uint32_t *row = &pixels[y * TWINKLE_SCREEN_W];
         for (int x = x0; x < x1; x++) {
             if (r->a == 255) {
                 row[x] = 0xff000000u | ((uint32_t)r->r << 16) | ((uint32_t)r->g << 8) | r->b;
@@ -389,14 +389,14 @@ static void draw_rect(uint32_t *pixels, const RectPacket *r) {
     }
 }
 
-void twink_gpu_render(const TwinkGpu *gpu, uint32_t *pixels, int clear_bg) {
+void twinkle_gpu_render(const TwinkleGpu *gpu, uint32_t *pixels, int clear_bg) {
     if (!pixels) return;
     if (clear_bg) {
-        memset(pixels, 0, (size_t)TWINK_SCREEN_W * TWINK_SCREEN_H * sizeof(*pixels));
+        memset(pixels, 0, (size_t)TWINKLE_SCREEN_W * TWINKLE_SCREEN_H * sizeof(*pixels));
     }
     if (!gpu || !gpu->visible) return;
 
-    for (int p = TWINK_GPU_OT_LEVELS - 1; p >= 0; p--) {
+    for (int p = TWINKLE_GPU_OT_LEVELS - 1; p >= 0; p--) {
         int node = gpu->heads[p];
         while (node) {
             int kind = node >> 16;
@@ -415,12 +415,12 @@ void twink_gpu_render(const TwinkGpu *gpu, uint32_t *pixels, int clear_bg) {
     }
 }
 
-int twink_gpu_save_bmp(const char *path, const uint32_t *pixels) {
+int twinkle_gpu_save_bmp(const char *path, const uint32_t *pixels) {
     if (!path || !pixels) return 0;
     FILE *f = fopen(path, "wb");
     if (!f) return 0;
-    uint32_t row_bytes = TWINK_SCREEN_W * 3u;
-    uint32_t img_bytes = row_bytes * TWINK_SCREEN_H;
+    uint32_t row_bytes = TWINKLE_SCREEN_W * 3u;
+    uint32_t img_bytes = row_bytes * TWINKLE_SCREEN_H;
     uint32_t file_bytes = 54u + img_bytes;
     uint8_t hdr[54];
     memset(hdr, 0, sizeof(hdr));
@@ -431,10 +431,10 @@ int twink_gpu_save_bmp(const char *path, const uint32_t *pixels) {
     hdr[5] = (uint8_t)((file_bytes >> 24) & 0xffu);
     hdr[10] = 54;
     hdr[14] = 40;
-    hdr[18] = (uint8_t)(TWINK_SCREEN_W & 0xffu);
-    hdr[19] = (uint8_t)((TWINK_SCREEN_W >> 8) & 0xffu);
-    hdr[22] = (uint8_t)(TWINK_SCREEN_H & 0xffu);
-    hdr[23] = (uint8_t)((TWINK_SCREEN_H >> 8) & 0xffu);
+    hdr[18] = (uint8_t)(TWINKLE_SCREEN_W & 0xffu);
+    hdr[19] = (uint8_t)((TWINKLE_SCREEN_W >> 8) & 0xffu);
+    hdr[22] = (uint8_t)(TWINKLE_SCREEN_H & 0xffu);
+    hdr[23] = (uint8_t)((TWINKLE_SCREEN_H >> 8) & 0xffu);
     hdr[26] = 1;
     hdr[28] = 24;
     hdr[34] = (uint8_t)(img_bytes & 0xffu);
@@ -445,10 +445,10 @@ int twink_gpu_save_bmp(const char *path, const uint32_t *pixels) {
         fclose(f);
         return 0;
     }
-    uint8_t row[TWINK_SCREEN_W * 3];
-    for (int y = TWINK_SCREEN_H - 1; y >= 0; y--) {
-        const uint32_t *src = &pixels[y * TWINK_SCREEN_W];
-        for (int x = 0; x < TWINK_SCREEN_W; x++) {
+    uint8_t row[TWINKLE_SCREEN_W * 3];
+    for (int y = TWINKLE_SCREEN_H - 1; y >= 0; y--) {
+        const uint32_t *src = &pixels[y * TWINKLE_SCREEN_W];
+        for (int x = 0; x < TWINKLE_SCREEN_W; x++) {
             uint32_t px = src[x];
             row[x * 3 + 0] = (uint8_t)(px & 0xffu);
             row[x * 3 + 1] = (uint8_t)((px >> 8) & 0xffu);
