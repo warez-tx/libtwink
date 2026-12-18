@@ -315,6 +315,36 @@ static void test_audio_song_cache(void) {
     printf("test_audio_song_cache: ok\n");
 }
 
+static void test_cli_parse(void) {
+    TwinkleDesktopOptions opts;
+    char *argv_default[] = { "run" };
+    assert(twinkle_cli_parse(1, argv_default, &opts) == TWINKLE_CLI_OK);
+    assert(!opts.show_marquee && !opts.float_window && !opts.no_video && !opts.autoplay);
+
+    char *argv_full[] = {
+        "run", "--video-dir", "/tmp/v", "--no-video", "--marquee", "--float",
+        "--autoplay", "--unlock-all", "--another-preview", "--show-device-check",
+        "--song-select-timeout", "99", "--backup", "/tmp/b", "--sound-hdd", "/tmp/s",
+        "--program", "/tmp/p", "--frames", "/tmp/f", "--intro-video", "/tmp/i"
+    };
+    assert(twinkle_cli_parse((int)(sizeof(argv_full) / sizeof(argv_full[0])), argv_full, &opts) == TWINKLE_CLI_OK);
+    assert(opts.show_marquee && opts.float_window && opts.no_video && opts.video_dir == NULL);
+    assert(opts.autoplay && opts.unlock_all && opts.another_preview && opts.show_device_check);
+    assert(opts.song_select_timeout == 99);
+    assert(strcmp(opts.backup_path, "/tmp/b") == 0);
+    assert(strcmp(opts.sound_hdd, "/tmp/s") == 0);
+    assert(strcmp(opts.program_dir, "/tmp/p") == 0);
+    assert(strcmp(opts.frames_dir, "/tmp/f") == 0);
+    assert(strcmp(opts.intro_video, "/tmp/i") == 0);
+
+    char *argv_bad[] = { "run", "--no-marquee" };
+    assert(twinkle_cli_parse(2, argv_bad, &opts) == TWINKLE_CLI_ERROR);
+
+    char *argv_bad_timeout[] = { "run", "--song-select-timeout", "0" };
+    assert(twinkle_cli_parse(3, argv_bad_timeout, &opts) == TWINKLE_CLI_ERROR);
+    printf("test_cli_parse: ok\n");
+}
+
 int main(void) {
     test_pacing();
     test_audio_loop_dedup_and_stereo();
@@ -322,5 +352,6 @@ int main(void) {
     test_gpu_prims_and_bmp();
     test_dvd_sync_state_machine();
     test_audio_song_cache();
+    test_cli_parse();
     return 0;
 }

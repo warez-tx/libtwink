@@ -6,5 +6,6 @@
 #include "twinkle/io.h"
 #include "twinkle/gpu.h"
 #include "twinkle/dvd.h"
+#include "twinkle/cli.h"
 
 #endif /* TWINKLE_H */

@@ -12,7 +12,7 @@ BUILD := build
 LIB := $(BUILD)/libtwink.a
 DESKTOP_LIB := $(BUILD)/libtwink_desktop.a
 PC := $(BUILD)/libtwink.pc
-OBJS := $(BUILD)/audio.o $(BUILD)/gpu.o $(BUILD)/io.o $(BUILD)/dvd.o $(BUILD)/movie.o
+OBJS := $(BUILD)/audio.o $(BUILD)/gpu.o $(BUILD)/io.o $(BUILD)/dvd.o $(BUILD)/movie.o $(BUILD)/cli.o
 DESKTOP_OBJS := $(BUILD)/display.o $(BUILD)/desktop.o
 
 SDL3_CFLAGS ?= $(shell pkg-config --cflags sdl3 2>/dev/null)
