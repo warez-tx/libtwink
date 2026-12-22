@@ -222,10 +222,20 @@ static void test_dvd_sync_state_machine(void) {
     /* Attract Intro Card: seek(1) without play() starts at age 0 when unblanked. */
     twinkle_dvd_seek(&dvd, 1);
     twinkle_dvd_set_visible(&dvd, 1, 500);
-    assert(twinkle_dvd_frame(&dvd, 501, &prog, &age) == 1);
-    assert(prog == 1 && age == 0);
-    assert(twinkle_dvd_frame(&dvd, 502, &prog, &age) == 1);
-    assert(prog == 1 && age == 1);
+    assert(twinkle_dvd_frame_checked(&dvd, 501, &prog, &age) == 1);
+    assert(prog == 1 && age == 0 && dvd.clock_regressions == 0);
+    assert(twinkle_dvd_frame_checked(&dvd, 502, &prog, &age) == 1);
+    assert(prog == 1 && age == 1 && dvd.clock_regressions == 0);
+
+    /* Non-monotonic VBlank tick (e.g. RNG mutating the frame clock) is detected. */
+    assert(twinkle_dvd_frame_checked(&dvd, 500, &prog, &age) == 1);
+    assert(dvd.clock_regressions == 1);
+
+    /* Null-safe font string helper handles empty/unloaded pages cleanly. */
+    TwinkleGpu *gpu = twinkle_gpu_create();
+    twinkle_gpu_begin_frame(gpu);
+    twinkle_gpu_queue_font_string(gpu, 240, 10, 20, 8, 4096, 0, 0, 0, 128, 128, 128, "AB\nC");
+    twinkle_gpu_destroy(gpu);
 
     printf("test_dvd_sync_state_machine: ok\n");
 }

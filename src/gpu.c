@@ -274,6 +274,34 @@ void twinkle_gpu_queue_tim_sprite(TwinkleGpu *gpu, int priority,
                                u, v, attr, r, g, b, scale_x, scale_y);
 }
 
+void twinkle_gpu_queue_font_string(TwinkleGpu *gpu, int priority,
+                                   int x, int y, int glyph_size, int scale,
+                                   int page, int palette, int color,
+                                   int r, int g, int b, const char *text) {
+    if (!gpu || !text || glyph_size <= 0) return;
+    int sx = (scale > 0) ? scale : 4096;
+    int step = glyph_size * sx / 4096;
+    if (step < 1) step = 1;
+    int cx = x;
+    int cy = y;
+    for (; *text; text++) {
+        unsigned char ch = (unsigned char)*text;
+        if (ch == '\n') {
+            cx = x;
+            cy += step;
+            continue;
+        }
+        if (ch >= 0x20 && ch < 0x80) {
+            int u = (ch & 0x0f) * glyph_size;
+            int v = (ch >> 4) * glyph_size;
+            twinkle_gpu_queue_sprite(gpu, priority, cx, cy, glyph_size, glyph_size,
+                                     page, u, v, palette, color, 0,
+                                     r, g, b, sx, sx);
+        }
+        cx += step;
+    }
+}
+
 void twinkle_gpu_queue_line(TwinkleGpu *gpu, int priority,
                           int x0, int y0, int x1, int y1,
                           uint8_t r, uint8_t g, uint8_t b) {
