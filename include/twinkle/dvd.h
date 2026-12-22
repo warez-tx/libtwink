@@ -20,6 +20,8 @@ typedef struct TwinkleDvd {
     unsigned program;
     int play_start_tick;
     int visible;
+    int last_tick;
+    int clock_regressions;
 } TwinkleDvd;
 
 void twinkle_dvd_reset(TwinkleDvd *dvd);
@@ -43,6 +45,11 @@ void twinkle_dvd_set_visible(TwinkleDvd *dvd, int visible, int current_tick);
  * Returns 1 if video is currently visible, 0 otherwise. */
 int twinkle_dvd_frame(const TwinkleDvd *dvd, int current_tick,
                     unsigned *program_out, int *age_out);
+
+/* Same as twinkle_dvd_frame(), but tracks monotonic VBlank ticks and increments
+ * `dvd->clock_regressions` if `current_tick` ever moves backwards. */
+int twinkle_dvd_frame_checked(TwinkleDvd *dvd, int current_tick,
+                              unsigned *program_out, int *age_out);
 
 #ifdef __cplusplus
 }

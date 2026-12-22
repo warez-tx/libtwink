@@ -67,6 +67,13 @@ void twinkle_gpu_queue_tim_sprite(TwinkleGpu *gpu, int priority,
                                 int u, int v, uint32_t attr,
                                 int r, int g, int b, int scale_x, int scale_y);
 
+/* Queue a 16-column ASCII (0x20..0x7F, with '\n' wrapping) bitmap font string
+ * at an explicit OT priority and RGB brightness (128 = 1.0x retail PsyQ). */
+void twinkle_gpu_queue_font_string(TwinkleGpu *gpu, int priority,
+                                   int x, int y, int glyph_size, int scale,
+                                   int page, int palette, int color,
+                                   int r, int g, int b, const char *text);
+
 void twinkle_gpu_queue_line(TwinkleGpu *gpu, int priority,
                           int x0, int y0, int x1, int y1,
                           uint8_t r, uint8_t g, uint8_t b);
