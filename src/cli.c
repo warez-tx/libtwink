@@ -23,6 +23,8 @@ void twinkle_cli_print_usage(const char *prog) {
         "  --sound-hdd FILE               Sound HDD image (.img)\n"
         "  --backup FILE                  Backup RAM file path\n"
         "  --frames DIR                   Save screen snapshots as BMPs\n"
+        "  --smooth-notes                 Draw notes between game ticks at the display refresh rate\n"
+        "  --render-scale N               Render N output rows per cabinet line (1-8, default 4 with --smooth-notes)\n"
         "  --program DIR                  Extracted program CD directory\n"
         "  --exe FILE                     Direct FIREBALL.EXE path\n",
         prog && prog[0] ? prog : "./run");
@@ -75,6 +77,17 @@ TwinkleCliStatus twinkle_cli_parse(int argc, char **argv, TwinkleDesktopOptions 
             opts->intro_video = argv[++i];
         } else if (strcmp(arg, "--backup") == 0 && i + 1 < argc) {
             opts->backup_path = argv[++i];
+        } else if (strcmp(arg, "--smooth-notes") == 0) {
+            opts->smooth_notes = true;
+        } else if (strcmp(arg, "--render-scale") == 0) {
+            const char *value = (i + 1 < argc) ? argv[++i] : "";
+            char *end = NULL;
+            long scale = strtol(value, &end, 10);
+            if (!*value || *end || scale < 1 || scale > 8) {
+                fprintf(stderr, "--render-scale expects 1 to 8\n");
+                return TWINKLE_CLI_ERROR;
+            }
+            opts->render_scale = (int)scale;
         } else if (strcmp(arg, "--frames") == 0 && i + 1 < argc) {
             opts->frames_dir = argv[++i];
         } else {
@@ -82,5 +95,6 @@ TwinkleCliStatus twinkle_cli_parse(int argc, char **argv, TwinkleDesktopOptions 
             return TWINKLE_CLI_ERROR;
         }
     }
+    if (opts->smooth_notes && !opts->render_scale) opts->render_scale = 4;
     return TWINKLE_CLI_OK;
 }

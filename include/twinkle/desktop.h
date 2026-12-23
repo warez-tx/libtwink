@@ -31,6 +31,8 @@ typedef struct TwinkleDesktopApp {
     TwinkleRenderCallback render;
     int (*audio_tick)(void *userdata, const TwinkleFrame *frame, float *stereo_out);
     void (*shutdown)(void *userdata);
+    /* Optional layered renderer for --smooth-notes and --render-scale. */
+    TwinkleLayerCallback render_layer;
 } TwinkleDesktopApp;
 
 /* Parse standard Twinkle CLI flags, open SDL3 window/audio/display, run the

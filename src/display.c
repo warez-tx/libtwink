@@ -14,6 +14,11 @@ struct TwinkleDisplay {
     int video_age;
     int video_ready;
     uint32_t pixels[TWINKLE_SCREEN_W * TWINKLE_SCREEN_H];
+    SDL_Texture *layered;
+    uint32_t *back;
+    uint32_t *front;
+    int layer_scale;
+    int layer_has_video;
 };
 
 TwinkleDisplay *twinkle_display_create(SDL_Renderer *renderer,
@@ -46,6 +51,9 @@ TwinkleDisplay *twinkle_display_create(SDL_Renderer *renderer,
 void twinkle_display_destroy(TwinkleDisplay *d) {
     if (!d) return;
     twinkle_movie_destroy(d->movie);
+    if (d->layered) SDL_DestroyTexture(d->layered);
+    free(d->back);
+    free(d->front);
     if (d->screen) SDL_DestroyTexture(d->screen);
     free(d);
 }
@@ -93,6 +101,80 @@ int twinkle_display_draw(TwinkleDisplay *d,
     }
     SDL_FRect dst = { 0.0f, 0.0f, (float)TWINKLE_DISPLAY_WIDTH, (float)TWINKLE_DISPLAY_GAME_HEIGHT };
     if (!SDL_RenderTexture(d->renderer, d->screen, NULL, &dst)) {
+        return 0;
+    }
+    if (show_marquee && marquee_leds) {
+        return twinkle_draw_marquee_segments(d->renderer, marquee_leds, TWINKLE_DISPLAY_GAME_HEIGHT) ? 1 : 0;
+    }
+    return 1;
+}
+
+static int ensure_layers(TwinkleDisplay *d, int scale) {
+    if (scale < 1) scale = 1;
+    if (scale > TWINKLE_GPU_MAX_SCALE) scale = TWINKLE_GPU_MAX_SCALE;
+    if (d->layered && d->layer_scale == scale) return scale;
+    if (d->layered) SDL_DestroyTexture(d->layered);
+    free(d->back);
+    free(d->front);
+    size_t count = (size_t)TWINKLE_SCREEN_W * TWINKLE_SCREEN_H * (size_t)scale;
+    d->back = (uint32_t *)calloc(count, sizeof(uint32_t));
+    d->front = (uint32_t *)calloc(count, sizeof(uint32_t));
+    d->layered = SDL_CreateTexture(d->renderer, SDL_PIXELFORMAT_ARGB8888,
+                                   SDL_TEXTUREACCESS_STREAMING,
+                                   TWINKLE_SCREEN_W, TWINKLE_SCREEN_H * scale);
+    if (!d->back || !d->front || !d->layered) {
+        d->layer_scale = 0;
+        return 0;
+    }
+    SDL_SetTextureScaleMode(d->layered, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(d->layered, SDL_BLENDMODE_NONE);
+    d->layer_scale = scale;
+    return scale;
+}
+
+int twinkle_display_prepare_layers(TwinkleDisplay *d,
+                                   unsigned video_program,
+                                   int video_age,
+                                   int scale_y,
+                                   TwinkleLayerCallback layer_cb,
+                                   void *userdata) {
+    if (!d || !layer_cb) return 0;
+    int scale = ensure_layers(d, scale_y);
+    if (!scale) return 0;
+    int has_video = draw_video(d, video_program, video_age, d->pixels);
+    if (has_video) {
+        for (int y = 0; y < TWINKLE_SCREEN_H; y++) {
+            const uint32_t *src = &d->pixels[y * TWINKLE_SCREEN_W];
+            for (int k = 0; k < scale; k++) {
+                memcpy(&d->back[(y * scale + k) * TWINKLE_SCREEN_W], src,
+                       TWINKLE_SCREEN_W * sizeof(uint32_t));
+            }
+        }
+    }
+    d->layer_has_video = has_video;
+    layer_cb(userdata, d->back, scale, 0, TWINKLE_LAYER_BACK, has_video);
+    return 1;
+}
+
+int twinkle_display_present_layers(TwinkleDisplay *d,
+                                   int phase,
+                                   const unsigned char marquee_leds[TWINKLE_MARQUEE_COLUMNS],
+                                   bool show_marquee,
+                                   TwinkleLayerCallback layer_cb,
+                                   void *userdata) {
+    if (!d || !layer_cb || !d->layer_scale) return 0;
+    int scale = d->layer_scale;
+    size_t count = (size_t)TWINKLE_SCREEN_W * TWINKLE_SCREEN_H * (size_t)scale;
+    memcpy(d->front, d->back, count * sizeof(uint32_t));
+    layer_cb(userdata, d->front, scale, phase, TWINKLE_LAYER_FRONT, d->layer_has_video);
+
+    SDL_SetRenderDrawColor(d->renderer, 0, 0, 0, 255);
+    SDL_RenderClear(d->renderer);
+    if (!SDL_UpdateTexture(d->layered, NULL, d->front, TWINKLE_SCREEN_W * (int)sizeof(uint32_t))) {
+        return 0;
+    }
+    SDL_FRect dst = { 0.0f, 0.0f, (float)TWINKLE_DISPLAY_WIDTH, (float)TWINKLE_DISPLAY_GAME_HEIGHT };
+    if (!SDL_RenderTexture(d->renderer, d->layered, NULL, &dst)) {
         return 0;
     }
     if (show_marquee && marquee_leds) {

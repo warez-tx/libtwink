@@ -24,6 +24,8 @@ typedef struct TwinkleDesktopOptions {
     const char *intro_video;
     const char *backup_path;
     const char *frames_dir;
+    bool smooth_notes;
+    int render_scale;
 } TwinkleDesktopOptions;
 
 typedef enum TwinkleCliStatus {

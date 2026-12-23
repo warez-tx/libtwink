@@ -342,6 +342,94 @@ static void test_audio_song_cache(void) {
     printf("test_audio_song_cache: ok\n");
 }
 
+static int top_red_row(const uint32_t *px) {
+    for (int y = 0; y < TWINKLE_SCREEN_H * 4; y++) {
+        if (px[y * TWINKLE_SCREEN_W + 1] == 0xffff0000u) return y;
+    }
+    return -1;
+}
+
+static void test_gpu_smooth_view(void) {
+    static uint8_t tim[72];
+    memset(tim, 0, sizeof(tim));
+    tim[0] = 16; tim[4] = 8; tim[8] = 44;
+    tim[20 + 2] = 0x1f;                 /* CLUT entry 1 = red */
+    tim[52] = 20;                       /* image block length */
+    tim[60] = 1; tim[62] = 4;           /* 1 halfword (4 px) x 4 rows */
+    memset(tim + 64, 0x11, 8);
+    TwinkleGpu *gpu = twinkle_gpu_create();
+    assert(gpu != NULL);
+    assert(twinkle_gpu_parse_tim(gpu, 0, tim, sizeof(tim)));
+    static uint32_t one[TWINKLE_SCREEN_W * TWINKLE_SCREEN_H];
+    static uint32_t base[TWINKLE_SCREEN_W * TWINKLE_SCREEN_H];
+    static uint32_t big[TWINKLE_SCREEN_W * TWINKLE_SCREEN_H * 4];
+
+    TwinkleSpriteMotion motion = { 0x8000, 2 << 16, 0x7fffffff };
+    twinkle_gpu_begin_frame(gpu);
+    twinkle_gpu_queue_rect(gpu, 200, 0, 0, 8, 240, 0, 0, 255, 255);
+    twinkle_gpu_queue_tim_sprite_motion(gpu, 10, 0, 0, 10, 4, 4, 0, 0, 0,
+                                        128, 128, 128, 4096, 4096, &motion);
+
+    twinkle_gpu_render(gpu, base, 1);
+    TwinkleGpuView view = { 1, 0, 0, TWINKLE_GPU_OT_LEVELS - 1, 1 };
+    twinkle_gpu_render_view(gpu, one, &view);
+    assert(memcmp(one, base, sizeof(base)) == 0);
+    assert(base[9 * TWINKLE_SCREEN_W] == 0xff0000ffu);
+    assert(base[10 * TWINKLE_SCREEN_W] == 0xffff0000u);
+    assert(base[14 * TWINKLE_SCREEN_W] == 0xff0000ffu);
+
+    view.scale_y = 4;
+    twinkle_gpu_render_view(gpu, big, &view);
+    assert(top_red_row(big) == 42);                       /* 10.5 lines */
+    assert(big[41 * TWINKLE_SCREEN_W + 1] == 0xff0000ffu);
+    assert(big[57 * TWINKLE_SCREEN_W + 1] == 0xffff0000u);
+    assert(big[58 * TWINKLE_SCREEN_W + 1] == 0xff0000ffu);
+    view.phase = 0x8000;
+    twinkle_gpu_render_view(gpu, big, &view);
+    assert(top_red_row(big) == 46);                       /* +1 line per half tick */
+    view.phase = -0x8000;
+    twinkle_gpu_render_view(gpu, big, &view);
+    assert(top_red_row(big) == 38);
+
+    /* Movement stops at the limit and never pulls a sprite backward. */
+    motion.limit = 11 << 16;
+    twinkle_gpu_begin_frame(gpu);
+    twinkle_gpu_queue_tim_sprite_motion(gpu, 10, 0, 0, 10, 4, 4, 0, 0, 0,
+                                        128, 128, 128, 4096, 4096, &motion);
+    view.phase = 0x10000;
+    twinkle_gpu_render_view(gpu, big, &view);
+    assert(top_red_row(big) == 44);
+    motion.limit = 10 << 16;
+    twinkle_gpu_begin_frame(gpu);
+    twinkle_gpu_queue_tim_sprite_motion(gpu, 10, 0, 0, 10, 4, 4, 0, 0, 0,
+                                        128, 128, 128, 4096, 4096, &motion);
+    twinkle_gpu_render_view(gpu, big, &view);
+    assert(top_red_row(big) == 42);
+
+    /* Priority ranges split layers without clearing. */
+    twinkle_gpu_queue_rect(gpu, 200, 0, 0, 8, 240, 0, 0, 255, 255);
+    TwinkleGpuView back = { 4, 0, 11, TWINKLE_GPU_OT_LEVELS - 1, 1 };
+    twinkle_gpu_render_view(gpu, big, &back);
+    assert(top_red_row(big) == -1 && big[1] == 0xff0000ffu);
+    TwinkleGpuView front = { 4, 0, 0, 10, 0 };
+    twinkle_gpu_render_view(gpu, big, &front);
+    assert(top_red_row(big) == 42 && big[1] == 0xff0000ffu);
+    twinkle_gpu_destroy(gpu);
+
+    TwinkleTickClock clock = { 0, 0 };
+    assert(twinkle_tick_clock_phase(&clock, 5) == 0);
+    twinkle_tick_clock_step(&clock, 1000000000ULL);
+    int half = twinkle_tick_clock_phase(&clock, 1000000000ULL + TWINKLE_TICK_NS / 2);
+    assert(half >= 32767 && half <= 32768);
+    twinkle_tick_clock_step(&clock, 1000000000ULL + TWINKLE_TICK_NS + 16000);
+    assert(clock.base_ns == 1000000000ULL + TWINKLE_TICK_NS + 1000);
+    assert(twinkle_tick_clock_phase(&clock, clock.base_ns + 10 * TWINKLE_TICK_NS) == 65536);
+    assert(twinkle_tick_clock_phase(&clock, clock.base_ns - 10 * TWINKLE_TICK_NS) == -65536);
+    twinkle_tick_clock_step(&clock, 9000000000ULL);
+    assert(clock.base_ns == 9000000000ULL);
+    printf("test_gpu_smooth_view: ok\n");
+}
+
 static void test_cli_parse(void) {
     TwinkleDesktopOptions opts;
     char *argv_default[] = { "run" };
@@ -364,6 +452,16 @@ static void test_cli_parse(void) {
     assert(strcmp(opts.frames_dir, "/tmp/f") == 0);
     assert(strcmp(opts.intro_video, "/tmp/i") == 0);
 
+    assert(!opts.smooth_notes && opts.render_scale == 0);
+    char *argv_smooth[] = { "run", "--smooth-notes" };
+    assert(twinkle_cli_parse(2, argv_smooth, &opts) == TWINKLE_CLI_OK);
+    assert(opts.smooth_notes && opts.render_scale == 4);
+    char *argv_scale[] = { "run", "--render-scale", "2", "--smooth-notes" };
+    assert(twinkle_cli_parse(4, argv_scale, &opts) == TWINKLE_CLI_OK);
+    assert(opts.smooth_notes && opts.render_scale == 2);
+    char *argv_bad_scale[] = { "run", "--render-scale", "9" };
+    assert(twinkle_cli_parse(3, argv_bad_scale, &opts) == TWINKLE_CLI_ERROR);
+
     char *argv_bad[] = { "run", "--no-marquee" };
     assert(twinkle_cli_parse(2, argv_bad, &opts) == TWINKLE_CLI_ERROR);
 
@@ -377,6 +475,7 @@ int main(void) {
     test_audio_loop_dedup_and_stereo();
     test_io_marquee_and_backup();
     test_gpu_prims_and_bmp();
+    test_gpu_smooth_view();
     test_dvd_sync_state_machine();
     test_audio_song_cache();
     test_cli_parse();

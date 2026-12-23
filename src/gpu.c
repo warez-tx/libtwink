@@ -1,5 +1,6 @@
 #include "twinkle/gpu.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,7 @@ typedef struct {
     const uint8_t *clut;
     uint32_t attr;
     int r, g, b;
+    int moving, y_frac, velocity, limit;
 } SpritePacket;
 
 typedef struct {
@@ -226,29 +228,40 @@ int twinkle_gpu_upload_clut_strip(TwinkleGpu *gpu, int palette, int x, int width
     return 1;
 }
 
-void twinkle_gpu_queue_raw_sprite(TwinkleGpu *gpu, int priority,
-                                int x, int y, int w, int h,
-                                TwinkleTexPage page, const uint8_t *clut,
-                                int u, int v, uint32_t attr,
-                                int r, int g, int b, int scale_x, int scale_y) {
-    if (!gpu || !page.indices || !clut || scale_x <= 0 || scale_y <= 0) return;
+static int queue_sprite_packet(TwinkleGpu *gpu, int priority,
+                               int x, int y, int w, int h,
+                               TwinkleTexPage page, const uint8_t *clut,
+                               int u, int v, uint32_t attr,
+                               int r, int g, int b, int scale_x, int scale_y) {
+    if (!gpu || !page.indices || !clut || scale_x <= 0 || scale_y <= 0) return 0;
     int width = w * scale_x / 4096;
     int height = h * scale_y / 4096;
     if (width <= 0 || height <= 0 || x >= TWINKLE_SCREEN_W || y >= TWINKLE_SCREEN_H ||
         x + width <= 0 || y + height <= 0 ||
         (attr >> 31) || (unsigned)priority >= TWINKLE_GPU_OT_LEVELS ||
         gpu->sprite_count >= TWINKLE_GPU_MAX_SPRITES) {
-        return;
+        return 0;
     }
-    if (u < 0 || v < 0 || u + w > page.width || v + h > page.height) return;
+    if (u < 0 || v < 0 || u + w > page.width || v + h > page.height) return 0;
     if (attr & 0x40u) {
         r = g = b = 128; /* PSX GPU raw-texture flag ignores modulation color. */
     }
     int idx = ++gpu->sprite_count;
     gpu->sprites[idx] = (SpritePacket){
-        gpu->heads[priority], x, y, width, height, u, v, w, h, page, clut, attr, r, g, b
+        gpu->heads[priority], x, y, width, height, u, v, w, h, page, clut, attr, r, g, b,
+        0, 0, 0, INT32_MAX
     };
     gpu->heads[priority] = encode_node(PRIM_SPRITE, idx);
+    return idx;
+}
+
+void twinkle_gpu_queue_raw_sprite(TwinkleGpu *gpu, int priority,
+                                int x, int y, int w, int h,
+                                TwinkleTexPage page, const uint8_t *clut,
+                                int u, int v, uint32_t attr,
+                                int r, int g, int b, int scale_x, int scale_y) {
+    queue_sprite_packet(gpu, priority, x, y, w, h, page, clut, u, v, attr,
+                        r, g, b, scale_x, scale_y);
 }
 
 void twinkle_gpu_queue_sprite(TwinkleGpu *gpu, int priority,
@@ -272,6 +285,24 @@ void twinkle_gpu_queue_tim_sprite(TwinkleGpu *gpu, int priority,
     twinkle_gpu_queue_raw_sprite(gpu, priority, x, y, w, h,
                                gpu->tims[slot].page, gpu->tims[slot].clut,
                                u, v, attr, r, g, b, scale_x, scale_y);
+}
+
+void twinkle_gpu_queue_tim_sprite_motion(TwinkleGpu *gpu, int priority,
+                                         int slot, int x, int y, int w, int h,
+                                         int u, int v, uint32_t attr,
+                                         int r, int g, int b, int scale_x, int scale_y,
+                                         const TwinkleSpriteMotion *motion) {
+    if (!gpu || (unsigned)slot >= TWINKLE_GPU_MAX_TIMS || !gpu->tims[slot].page.indices) return;
+    int idx = queue_sprite_packet(gpu, priority, x, y, w, h,
+                                  gpu->tims[slot].page, gpu->tims[slot].clut,
+                                  u, v, attr, r, g, b, scale_x, scale_y);
+    if (idx && motion) {
+        SpritePacket *s = &gpu->sprites[idx];
+        s->moving = 1;
+        s->y_frac = motion->y_frac & 0xffff;
+        s->velocity = motion->velocity;
+        s->limit = motion->limit;
+    }
 }
 
 void twinkle_gpu_queue_font_string(TwinkleGpu *gpu, int priority,
@@ -350,10 +381,22 @@ static int psx_blend_channel(int c5, int light, int bg, int blend) {
     return value > 255 ? 255 : value;
 }
 
-static void blit_sprite(uint32_t *pixels, const SpritePacket *s) {
-    for (int y = 0; y < s->h; y++) {
-        int row = s->y + y;
-        if ((unsigned)row >= TWINKLE_SCREEN_H) continue;
+static int sprite_top_row(const SpritePacket *s, int scale, int phase) {
+    if (!s->moving) return s->y * scale;
+    int64_t top = (int64_t)s->y * 65536 + s->y_frac;
+    int64_t moved = top + (int64_t)s->velocity * phase / 65536;
+    if (moved > top && moved > s->limit) moved = top > s->limit ? top : s->limit;
+    int64_t scaled = moved * scale;
+    return (int)(scaled >= 0 ? scaled / 65536 : -((-scaled + 65535) / 65536));
+}
+
+static void blit_sprite(uint32_t *pixels, const SpritePacket *s, int scale, int phase) {
+    int top = sprite_top_row(s, scale, phase);
+    int rows = TWINKLE_SCREEN_H * scale;
+    for (int yy = 0; yy < s->h * scale; yy++) {
+        int row = top + yy;
+        int y = yy / scale;
+        if ((unsigned)row >= (unsigned)rows) continue;
         int sy = (s->h == s->source_h) ? y : (y * s->source_h / s->h);
         int v = s->v + ((s->attr & (1u << 22)) ? (s->source_h - 1 - sy) : sy);
         for (int x = 0; x < s->w; x++) {
@@ -379,7 +422,7 @@ static void blit_sprite(uint32_t *pixels, const SpritePacket *s) {
     }
 }
 
-static void draw_line(uint32_t *pixels, const LinePacket *l) {
+static void draw_line(uint32_t *pixels, const LinePacket *l, int scale) {
     int dx = l->x1 - l->x0;
     int dy = l->y1 - l->y0;
     int len = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
@@ -390,16 +433,18 @@ static void draw_line(uint32_t *pixels, const LinePacket *l) {
         int x = l->x0 + i * dx / len;
         int y = l->y0 + i * dy / len;
         if ((unsigned)x < TWINKLE_SCREEN_W && (unsigned)y < TWINKLE_SCREEN_H) {
-            pixels[y * TWINKLE_SCREEN_W + x] = color;
+            for (int k = 0; k < scale; k++) {
+                pixels[(y * scale + k) * TWINKLE_SCREEN_W + x] = color;
+            }
         }
     }
 }
 
-static void draw_rect(uint32_t *pixels, const RectPacket *r) {
+static void draw_rect(uint32_t *pixels, const RectPacket *r, int scale) {
     int x0 = r->x0 < 0 ? 0 : r->x0;
-    int y0 = r->y0 < 0 ? 0 : r->y0;
+    int y0 = (r->y0 < 0 ? 0 : r->y0) * scale;
     int x1 = r->x1 > TWINKLE_SCREEN_W ? TWINKLE_SCREEN_W : r->x1;
-    int y1 = r->y1 > TWINKLE_SCREEN_H ? TWINKLE_SCREEN_H : r->y1;
+    int y1 = (r->y1 > TWINKLE_SCREEN_H ? TWINKLE_SCREEN_H : r->y1) * scale;
     for (int y = y0; y < y1; y++) {
         uint32_t *row = &pixels[y * TWINKLE_SCREEN_W];
         for (int x = x0; x < x1; x++) {
@@ -417,30 +462,42 @@ static void draw_rect(uint32_t *pixels, const RectPacket *r) {
     }
 }
 
-void twinkle_gpu_render(const TwinkleGpu *gpu, uint32_t *pixels, int clear_bg) {
-    if (!pixels) return;
-    if (clear_bg) {
-        memset(pixels, 0, (size_t)TWINKLE_SCREEN_W * TWINKLE_SCREEN_H * sizeof(*pixels));
+void twinkle_gpu_render_view(const TwinkleGpu *gpu, uint32_t *pixels, const TwinkleGpuView *view) {
+    if (!pixels || !view) return;
+    int scale = view->scale_y < 1 ? 1 : view->scale_y;
+    if (scale > TWINKLE_GPU_MAX_SCALE) scale = TWINKLE_GPU_MAX_SCALE;
+    int phase = view->phase;
+    if (phase < -65536) phase = -65536;
+    if (phase > 65536) phase = 65536;
+    if (view->clear_bg) {
+        memset(pixels, 0, (size_t)TWINKLE_SCREEN_W * TWINKLE_SCREEN_H * scale * sizeof(*pixels));
     }
     if (!gpu || !gpu->visible) return;
 
-    for (int p = TWINKLE_GPU_OT_LEVELS - 1; p >= 0; p--) {
+    int lo = view->min_priority < 0 ? 0 : view->min_priority;
+    int hi = view->max_priority >= TWINKLE_GPU_OT_LEVELS ? TWINKLE_GPU_OT_LEVELS - 1 : view->max_priority;
+    for (int p = hi; p >= lo; p--) {
         int node = gpu->heads[p];
         while (node) {
             int kind = node >> 16;
             int idx = node & 0xffff;
             if (kind == PRIM_SPRITE) {
-                blit_sprite(pixels, &gpu->sprites[idx]);
+                blit_sprite(pixels, &gpu->sprites[idx], scale, phase);
                 node = gpu->sprites[idx].next;
             } else if (kind == PRIM_LINE) {
-                draw_line(pixels, &gpu->lines[idx]);
+                draw_line(pixels, &gpu->lines[idx], scale);
                 node = gpu->lines[idx].next;
             } else {
-                draw_rect(pixels, &gpu->rects[idx]);
+                draw_rect(pixels, &gpu->rects[idx], scale);
                 node = gpu->rects[idx].next;
             }
         }
     }
+}
+
+void twinkle_gpu_render(const TwinkleGpu *gpu, uint32_t *pixels, int clear_bg) {
+    const TwinkleGpuView view = { 1, 0, 0, TWINKLE_GPU_OT_LEVELS - 1, clear_bg };
+    twinkle_gpu_render_view(gpu, pixels, &view);
 }
 
 int twinkle_gpu_save_bmp(const char *path, const uint32_t *pixels) {
