@@ -95,11 +95,109 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     uint32_t held = 0;
     int muted = 0;
     uint64_t deadline = 0;
+    unsigned char marquee[TWINKLE_MARQUEE_COLUMNS] = { 0 };
     int running = pixels != NULL;
     int result = pixels ? 0 : 1;
     CaptureTracker capture = { -1, -1, 0, 0, 0 };
+    const int layered = app->render_layer && (opts.smooth_notes || opts.render_scale > 1);
+    const int smooth = layered && opts.smooth_notes;
+    const int render_scale = opts.render_scale > 0 ? opts.render_scale : 1;
+    TwinkleTickClock tick_clock = { 0, 0 };
+    int layers_ready = 0;
+    if (smooth) SDL_SetRenderVSync(renderer, 1);
 
-    while (running) {
+    while (running && layered) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_EVENT_QUIT) {
+                running = 0;
+            } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                held = 0;
+            } else if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
+                if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
+                    if (ev.key.scancode == SDL_SCANCODE_ESCAPE) running = 0;
+                    if (ev.key.scancode == SDL_SCANCODE_4 && audio) {
+                        muted = !muted;
+                        SDL_SetAudioStreamGain(audio, muted ? 0.0f : 1.0f);
+                    }
+                }
+                uint32_t bit = twinkle_cabinet_key(ev.key.scancode);
+                if (bit) {
+                    if (ev.type == SDL_EVENT_KEY_DOWN) held |= bit;
+                    else held &= ~bit;
+                }
+            }
+        }
+        if (!running) break;
+
+        /* Game ticks stay paced by the audio queue (or the cabinet timer);
+         * a slow display catches up by running up to four ticks per frame. */
+        int stepped = 0;
+        TwinkleFrame frame;
+        for (int n = 0; n < 4; n++) {
+            uint64_t now = SDL_GetTicksNS();
+            if (audio) {
+                int queued = SDL_GetAudioStreamQueued(audio);
+                if (queued < 0) {
+                    fprintf(stderr, "Audio queue query failed: %s\n", SDL_GetError());
+                    result = 1;
+                    running = 0;
+                    break;
+                }
+                if (queued >= tick_audio_bytes) break;
+            } else if (now < deadline) {
+                break;
+            } else {
+                deadline = twinkle_next_deadline(deadline, now);
+            }
+
+            memset(&frame, 0, sizeof(frame));
+            app->step(app->userdata, held, &frame);
+            if (app->audio_tick) {
+                int samples = app->audio_tick(app->userdata, &frame, stereo);
+                if (audio && samples > 0 &&
+                    !SDL_PutAudioStreamData(audio, stereo, samples * 2 * (int)sizeof(float))) {
+                    fprintf(stderr, "Audio queue write failed: %s\n", SDL_GetError());
+                    result = 1;
+                    running = 0;
+                    break;
+                }
+            }
+            twinkle_tick_clock_step(&tick_clock, SDL_GetTicksNS());
+            stepped = 1;
+        }
+        if (!running) break;
+
+        if (stepped) {
+            if (!twinkle_display_prepare_layers(display, frame.video_program, frame.video_age,
+                                                render_scale, app->render_layer, app->userdata)) {
+                fprintf(stderr, "Display error: %s\n", SDL_GetError());
+                result = 1;
+                break;
+            }
+            memcpy(marquee, frame.marquee_leds, sizeof(marquee));
+            layers_ready = 1;
+        }
+        if (!layers_ready || (!smooth && !stepped)) {
+            SDL_Delay(1);
+            continue;
+        }
+
+        int phase = smooth ? twinkle_tick_clock_phase(&tick_clock, SDL_GetTicksNS()) : 0;
+        if (!twinkle_display_present_layers(display, phase, marquee, opts.show_marquee,
+                                            app->render_layer, app->userdata)) {
+            fprintf(stderr, "Display error: %s\n", SDL_GetError());
+            result = 1;
+            break;
+        }
+        if (!SDL_RenderPresent(renderer)) {
+            fprintf(stderr, "Present error: %s\n", SDL_GetError());
+            result = 1;
+            break;
+        }
+    }
+
+    while (running && !layered) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) {

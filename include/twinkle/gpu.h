@@ -16,7 +16,8 @@ enum {
     TWINKLE_GPU_MAX_PALETTES = 128,
     TWINKLE_GPU_MAX_TIMS = 8,
     TWINKLE_GPU_MAX_SPRITES = 2048,
-    TWINKLE_GPU_MAX_LINES = 4096
+    TWINKLE_GPU_MAX_LINES = 4096,
+    TWINKLE_GPU_MAX_SCALE = 8
 };
 
 typedef struct TwinkleTexPage {
@@ -27,6 +28,27 @@ typedef struct TwinkleTexPage {
 } TwinkleTexPage;
 
 typedef struct TwinkleGpu TwinkleGpu;
+
+/* Vertical motion for a sprite queued once per game tick. All values are
+ * 16.16 fixed point: y_frac is the fraction below the queued integer y,
+ * velocity is the top-edge movement per tick (positive is down) and limit is
+ * the lowest top edge reached while moving forward (INT32_MAX for none). */
+typedef struct TwinkleSpriteMotion {
+    int y_frac;
+    int velocity;
+    int limit;
+} TwinkleSpriteMotion;
+
+/* Render options: scale_y output rows per PSX line (1..TWINKLE_GPU_MAX_SCALE),
+ * phase is the 16.16 fraction of a tick applied to moving sprites
+ * (-65536..65536), and only primitives in [min_priority, max_priority] draw. */
+typedef struct TwinkleGpuView {
+    int scale_y;
+    int phase;
+    int min_priority;
+    int max_priority;
+    int clear_bg;
+} TwinkleGpuView;
 
 TwinkleGpu *twinkle_gpu_create(void);
 void twinkle_gpu_destroy(TwinkleGpu *gpu);
@@ -67,6 +89,14 @@ void twinkle_gpu_queue_tim_sprite(TwinkleGpu *gpu, int priority,
                                 int u, int v, uint32_t attr,
                                 int r, int g, int b, int scale_x, int scale_y);
 
+/* twinkle_gpu_queue_tim_sprite with a sub-line position and per-tick motion,
+ * used only by twinkle_gpu_render_view. A NULL motion queues a still sprite. */
+void twinkle_gpu_queue_tim_sprite_motion(TwinkleGpu *gpu, int priority,
+                                         int slot, int x, int y, int w, int h,
+                                         int u, int v, uint32_t attr,
+                                         int r, int g, int b, int scale_x, int scale_y,
+                                         const TwinkleSpriteMotion *motion);
+
 /* Queue a 16-column ASCII (0x20..0x7F, with '\n' wrapping) bitmap font string
  * at an explicit OT priority and RGB brightness (128 = 1.0x retail PsyQ). */
 void twinkle_gpu_queue_font_string(TwinkleGpu *gpu, int priority,
@@ -84,6 +114,11 @@ void twinkle_gpu_queue_rect(TwinkleGpu *gpu, int priority,
 
 /* Rasterize queued OT primitives to a 640x240 ARGB8888 framebuffer. */
 void twinkle_gpu_render(const TwinkleGpu *gpu, uint32_t *pixels, int clear_bg);
+
+/* Rasterize one priority range to a 640x(240*scale_y) ARGB8888 framebuffer.
+ * Still primitives repeat each PSX line scale_y times; moving sprites are
+ * placed at their sub-line position advanced by phase ticks. */
+void twinkle_gpu_render_view(const TwinkleGpu *gpu, uint32_t *pixels, const TwinkleGpuView *view);
 
 int twinkle_gpu_sprite_count(const TwinkleGpu *gpu);
 int twinkle_gpu_line_count(const TwinkleGpu *gpu);

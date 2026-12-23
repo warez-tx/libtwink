@@ -40,4 +40,35 @@ static inline unsigned twinkle_refill_ticks(unsigned queued_frames) {
         : (3u * TWINKLE_AUDIO_MAX_FRAMES - queued_frames) / TWINKLE_AUDIO_MAX_FRAMES;
 }
 
+/* Smoothed wall-clock estimate of when the latest game tick began, used to
+ * draw moving sprites between ticks while audio keeps pacing the game. */
+typedef struct TwinkleTickClock {
+    uint64_t base_ns;
+    int valid;
+} TwinkleTickClock;
+
+static inline void twinkle_tick_clock_step(TwinkleTickClock *clock, uint64_t now) {
+    if (!clock->valid) {
+        clock->base_ns = now;
+        clock->valid = 1;
+        return;
+    }
+    uint64_t predicted = clock->base_ns + TWINKLE_TICK_NS;
+    int64_t error = (int64_t)(now - predicted);
+    if (error > 4 * (int64_t)TWINKLE_TICK_NS || error < -4 * (int64_t)TWINKLE_TICK_NS) {
+        clock->base_ns = now;
+    } else {
+        clock->base_ns = predicted + (uint64_t)(error / 16);
+    }
+}
+
+/* 16.16 ticks elapsed since the latest tick, clamped to -1.0..1.0. */
+static inline int twinkle_tick_clock_phase(const TwinkleTickClock *clock, uint64_t now) {
+    if (!clock->valid) return 0;
+    int64_t phase = (int64_t)(now - clock->base_ns) * 65536 / (int64_t)TWINKLE_TICK_NS;
+    if (phase < -65536) phase = -65536;
+    if (phase > 65536) phase = 65536;
+    return (int)phase;
+}
+
 #endif /* TWINKLE_PACING_H */

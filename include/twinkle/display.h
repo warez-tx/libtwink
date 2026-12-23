@@ -20,6 +20,18 @@ typedef struct TwinkleDisplay TwinkleDisplay;
  * game should clear/fill the entire buffer. */
 typedef void (*TwinkleRenderCallback)(void *userdata, uint32_t *pixels, int has_video);
 
+typedef enum TwinkleLayer {
+    TWINKLE_LAYER_BACK = 0,
+    TWINKLE_LAYER_FRONT = 1
+} TwinkleLayer;
+
+/* Layered render callback for a 640x(240*scale_y) framebuffer. BACK is drawn
+ * once per game tick over the scaled video (clear it when has_video is 0).
+ * FRONT is drawn over a copy of BACK for every presented frame, with phase as
+ * the 16.16 fraction of a tick elapsed since the latest step. */
+typedef void (*TwinkleLayerCallback)(void *userdata, uint32_t *pixels, int scale_y,
+                                     int phase, TwinkleLayer layer, int has_video);
+
 TwinkleDisplay *twinkle_display_create(SDL_Renderer *renderer,
                                    const char *video_dir,
                                    const char *video_prefix);
@@ -36,6 +48,22 @@ int twinkle_display_draw(TwinkleDisplay *disp,
                        TwinkleRenderCallback render_cb,
                        void *userdata,
                        uint32_t *pixels_out);
+
+/* Prepare the per-tick back layer after each game step. */
+int twinkle_display_prepare_layers(TwinkleDisplay *disp,
+                                   unsigned video_program,
+                                   int video_age,
+                                   int scale_y,
+                                   TwinkleLayerCallback layer_cb,
+                                   void *userdata);
+
+/* Compose the front layer over the prepared back layer and draw it. */
+int twinkle_display_present_layers(TwinkleDisplay *disp,
+                                   int phase,
+                                   const unsigned char marquee_leds[TWINKLE_MARQUEE_COLUMNS],
+                                   bool show_marquee,
+                                   TwinkleLayerCallback layer_cb,
+                                   void *userdata);
 
 #ifdef __cplusplus
 }
