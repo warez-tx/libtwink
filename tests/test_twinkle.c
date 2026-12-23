@@ -42,6 +42,9 @@ static void test_audio_loop_dedup_and_stereo(void) {
     int n = twinkle_audio_tick(audio, sfx, 2, stereo);
     assert(n > 700);
     assert(twinkle_audio_active_voices(audio) == 2);
+    twinkle_audio_trigger(audio, 2);
+    twinkle_audio_stop_sample(audio, TWINKLE_AUDIO_SYNTH_SAMPLES + 1);
+    assert(twinkle_audio_active_voices(audio) == 1);
     twinkle_audio_command(audio, 0x52);
     assert(twinkle_audio_active_voices(audio) == 0);
 
@@ -62,6 +65,20 @@ static void test_audio_loop_dedup_and_stereo(void) {
     twinkle_audio_tick(audio, bgm, 1, stereo);
     assert(twinkle_audio_active_voices(audio) == 1);
     assert(fabsf(stereo[0] - 0.25f) < 1e-4f);
+
+    assert(twinkle_audio_set_sample(audio, 8, bgm_pcm, 1024, 0, TWINKLE_AUDIO_RATE, 64, 1));
+    twinkle_audio_trigger(audio, 8);
+    twinkle_audio_stop_sample(audio, 0);
+    twinkle_audio_stop_sample(audio, TWINKLE_AUDIO_MAX_SAMPLES);
+    assert(twinkle_audio_active_voices(audio) == 2);
+    twinkle_audio_stop_sample(audio, 7);
+    assert(twinkle_audio_active_voices(audio) == 1);
+    twinkle_audio_tick(audio, NULL, 0, stereo);
+    assert(fabsf(stereo[0] - 0.25f) < 1e-4f);
+    twinkle_audio_tick(audio, NULL, 0, stereo);
+    assert(twinkle_audio_active_voices(audio) == 0);
+    twinkle_audio_trigger(audio, 7);
+    assert(twinkle_audio_active_voices(audio) == 1);
 
     /* IO command 0x08 resets to system/synth bank and silences voices. */
     twinkle_audio_command(audio, 0x08);

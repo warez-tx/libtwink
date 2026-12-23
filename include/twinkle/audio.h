@@ -73,6 +73,9 @@ void twinkle_audio_command(TwinkleAudio *audio, unsigned command);
  * deduplicated to match Twinklele 68000 BGM behavior; non-looping SFX stack polyphonically. */
 void twinkle_audio_trigger(TwinkleAudio *audio, int sample_id);
 
+/* Stop every voice playing this sample in the current bank, leaving others alone. */
+void twinkle_audio_stop_sample(TwinkleAudio *audio, int sample_id);
+
 /* Query active voice count (for diagnostics and tests). */
 int twinkle_audio_active_voices(const TwinkleAudio *audio);
 
