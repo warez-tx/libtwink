@@ -372,16 +372,27 @@ void twinkle_audio_command(TwinkleAudio *audio, unsigned command) {
     }
 }
 
-void twinkle_audio_trigger(TwinkleAudio *audio, int sample_id) {
-    if (!audio || sample_id <= 0) return;
-    int id = sample_id;
+static const TwinkleSample *active_sample(const TwinkleAudio *audio, int id) {
+    if (!audio || id <= 0) return NULL;
     if (audio->active == audio->synth) {
         id = ((id - 1) % TWINKLE_AUDIO_SYNTH_SAMPLES) + 1;
     } else if (id > audio->active_limit) {
-        return;
+        return NULL;
     }
-    const TwinkleSample *s = &audio->active[id];
-    if (!s->pcm) return;
+    return &audio->active[id];
+}
+
+void twinkle_audio_stop_sample(TwinkleAudio *audio, int sample_id) {
+    const TwinkleSample *sample = active_sample(audio, sample_id);
+    if (!sample) return;
+    for (int i = 0; i < TWINKLE_AUDIO_VOICES; i++) {
+        if (audio->voices[i].sample == sample) audio->voices[i].sample = NULL;
+    }
+}
+
+void twinkle_audio_trigger(TwinkleAudio *audio, int sample_id) {
+    const TwinkleSample *s = active_sample(audio, sample_id);
+    if (!s || !s->pcm) return;
 
     /* Twinklele sound CPU deduplicates already-playing looping BGM samples
      * (e.g. Mode Select -> Expert Course Select re-triggering select BGM). */
