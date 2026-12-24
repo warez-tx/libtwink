@@ -264,13 +264,23 @@ static void inspector_value(InspectorRow *row, const unsigned char *base, Uint64
     if (row->sampled && row->previous != value) row->changed_until = now + 450;
     row->previous = value;
     row->sampled = true;
-    if (field->kind == TWINKLE_DEBUG_POINTER)
+    if (field->kind == TWINKLE_DEBUG_POINTER) {
         snprintf(text, capacity, "0x%llx", (unsigned long long)value);
-    else if (field->kind == TWINKLE_DEBUG_SIGNED) {
+        return;
+    }
+    if (field->kind == TWINKLE_DEBUG_SIGNED) {
         Uint64 sign = (Uint64)1 << (field->size * 8 - 1);
-        snprintf(text, capacity, "%lld", (long long)((value ^ sign) - sign));
-    } else
+        value = (value ^ sign) - sign;
+    } else if (value > INT64_MAX) {
         snprintf(text, capacity, "%llu", (unsigned long long)value);
+        return;
+    }
+    const char *label = field->label ? field->label(base, (int64_t)value) : NULL;
+    if (label && *label) {
+        int length = snprintf(text, capacity, "%s (%lld)", label, (long long)value);
+        if (length >= 0 && (size_t)length < capacity) return;
+    }
+    snprintf(text, capacity, "%lld", (long long)value);
 }
 
 static void inspector_button(Inspector *view, int x, int width, const char *text, Uint32 color) {
@@ -323,17 +333,18 @@ static void inspector_draw(Inspector *view) {
         int at = view->first + i, y = INSPECTOR_TOP + i * INSPECTOR_LINE;
         InspectorRow *row = &view->rows[at];
         const TwinkleDebugField *field = row->field;
-        char label[96], value[32];
+        char label[96], value[64];
         if (row->range) snprintf(label, sizeof label, "[%zu..%zu]", row->index, row->index + row->range - 1);
         else if (!field->name) snprintf(label, sizeof label, "[%zu]", row->index);
         else snprintf(label, sizeof label, "%s", field->name);
-        inspector_value(row, view->snapshot ? view->snapshot : view->state, now, value, sizeof value);
+        int x = 22 + row->depth * 18;
+        size_t capacity = SDL_clamp((width - x - 80) / 9, 22, (int)sizeof value);
+        inspector_value(row, view->snapshot ? view->snapshot : view->state, now, value, capacity);
         bool changed = row->changed_until > now;
         if (at == view->selected) {
             inspector_box(r, 0, y, width, INSPECTOR_LINE, 0x233451);
             inspector_box(r, 0, y, 3, INSPECTOR_LINE, 0x739fff);
         } else if (changed) inspector_box(r, 0, y, width, INSPECTOR_LINE, 0x30281f);
-        int x = 22 + row->depth * 18;
         int right = width - 20 - 9 * (int)strlen(value);
         int middle = y + INSPECTOR_LINE / 2;
         for (int depth = 1; depth < row->depth; ++depth)

@@ -5,10 +5,14 @@
 #include "../src/inspector.h"
 
 static signed char data[65536];
-static const TwinkleDebugField element = {NULL, "signed char", 0, 1, TWINKLE_DEBUG_SIGNED, 0, NULL};
+static const char *label(const void *root, int64_t value) {
+    return *(const signed char *)root == 1 && value == -42 ? "SAMPLE" : NULL;
+}
+
+static const TwinkleDebugField element = {NULL, "signed char", 0, 1, TWINKLE_DEBUG_SIGNED, 0, NULL, label};
 static const TwinkleDebugField array = {"data", "signed char[]", 0, sizeof data,
-                                        TWINKLE_DEBUG_ARRAY, sizeof data, &element};
-static const TwinkleDebugField root = {"g", "State", 0, sizeof data, TWINKLE_DEBUG_STRUCT, 1, &array};
+                                        TWINKLE_DEBUG_ARRAY, sizeof data, &element, NULL};
+static const TwinkleDebugField root = {"g", "State", 0, sizeof data, TWINKLE_DEBUG_STRUCT, 1, &array, NULL};
 
 static void test_range_and_snapshot(void) {
     assert(SDL_Init(SDL_INIT_VIDEO));
@@ -31,16 +35,22 @@ static void test_range_and_snapshot(void) {
     InspectorRow *last = &view.rows[view.count - 1];
     assert(last->offset == sizeof data - 1);
     data[last->offset] = -42;
+    data[0] = 1;
     int width;
     inspector_page(&view, &width);
     click.button.x = width - 60;
     click.button.y = 28;
     inspector_event(&view, &click);
     assert(view.snapshot);
-    data[last->offset] = 23;
+    data[0] = 0;
     char text[32];
     inspector_value(last, view.snapshot, 100, text, sizeof text);
+    assert(!strcmp(text, "SAMPLE (-42)"));
+    inspector_value(last, view.snapshot, 101, text, 8);
     assert(!strcmp(text, "-42"));
+    inspector_value(last, view.state, 102, text, sizeof text);
+    assert(!strcmp(text, "-42") && !last->changed_until);
+    data[last->offset] = 23;
     inspector_event(&view, &click);
     assert(!view.snapshot);
     inspector_value(last, view.state, 200, text, sizeof text);

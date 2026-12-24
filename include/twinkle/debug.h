@@ -2,6 +2,7 @@
 #define TWINKLE_DEBUG_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum TwinkleDebugKind {
     TWINKLE_DEBUG_STRUCT,
@@ -21,6 +22,9 @@ typedef struct TwinkleDebugField {
     TwinkleDebugKind kind;
     size_t count;
     const struct TwinkleDebugField *children;
+    /* Optional scalar label. root is the displayed state (possibly frozen).
+     * Return NULL for unknown values to keep the numeric display. */
+    const char *(*label)(const void *root, int64_t value);
 } TwinkleDebugField;
 
 #endif
