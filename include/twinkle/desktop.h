@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "twinkle/cli.h"
+#include "twinkle/debug.h"
 #include "twinkle/display.h"
 #include "twinkle/io.h"
 
@@ -33,6 +34,9 @@ typedef struct TwinkleDesktopApp {
     void (*shutdown)(void *userdata);
     /* Optional layered renderer for --smooth-notes and --render-scale. */
     TwinkleLayerCallback render_layer;
+    /* Optional, read only on the desktop thread while --debug is open. */
+    const TwinkleDebugField *debug_root;
+    const void *debug_state;
 } TwinkleDesktopApp;
 
 /* Parse standard Twinkle CLI flags, open SDL3 window/audio/display, run the

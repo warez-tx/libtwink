@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL.h>
+#include "inspector.h"
 
 typedef struct {
     int prev_state;
@@ -35,6 +36,37 @@ static void maybe_capture_frame(CaptureTracker *tr, const char *frames_dir,
                  frame->capture_substate) < (int)sizeof(path)) {
         twinkle_gpu_save_bmp(path, pixels);
     }
+}
+
+static bool poll_desktop(SDL_Window *game, Inspector *debug, uint32_t *held,
+                         SDL_AudioStream *audio, int *muted) {
+    SDL_Event ev;
+    SDL_WindowID id = SDL_GetWindowID(game);
+    while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_EVENT_QUIT) return false;
+        if (debug->window && SDL_GetWindowFromEvent(&ev) == debug->window) {
+            inspector_event(debug, &ev);
+            continue;
+        }
+        if (ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && ev.window.windowID == id)
+            return false;
+        if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST && ev.window.windowID == id)
+            *held = 0;
+        if ((ev.type != SDL_EVENT_KEY_DOWN && ev.type != SDL_EVENT_KEY_UP) ||
+            ev.key.windowID != id) continue;
+        if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
+            if (ev.key.scancode == SDL_SCANCODE_ESCAPE) return false;
+            if (ev.key.scancode == SDL_SCANCODE_4 && audio) {
+                *muted = !*muted;
+                SDL_SetAudioStreamGain(audio, *muted ? 0.0f : 1.0f);
+            }
+        }
+        uint32_t bit = twinkle_cabinet_key(ev.key.scancode);
+        if (ev.type == SDL_EVENT_KEY_DOWN) *held |= bit;
+        else *held &= ~bit;
+    }
+    if (debug->window) inspector_draw(debug);
+    return true;
 }
 
 int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
@@ -79,6 +111,9 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     }
     float aspect = (float)TWINKLE_DISPLAY_WIDTH / (float)height;
     SDL_SetWindowAspectRatio(window, aspect, aspect);
+    Inspector debug = {0};
+    if (opts.debug && !inspector_open(&debug, app->debug_root, app->debug_state, window))
+        fprintf(stderr, "State inspector unavailable: %s\n", SDL_GetError());
 
     const SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, TWINKLE_AUDIO_RATE };
     SDL_AudioStream *audio = SDL_OpenAudioDeviceStream(
@@ -107,27 +142,7 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     if (smooth) SDL_SetRenderVSync(renderer, 1);
 
     while (running && layered) {
-        SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_EVENT_QUIT) {
-                running = 0;
-            } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-                held = 0;
-            } else if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
-                if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
-                    if (ev.key.scancode == SDL_SCANCODE_ESCAPE) running = 0;
-                    if (ev.key.scancode == SDL_SCANCODE_4 && audio) {
-                        muted = !muted;
-                        SDL_SetAudioStreamGain(audio, muted ? 0.0f : 1.0f);
-                    }
-                }
-                uint32_t bit = twinkle_cabinet_key(ev.key.scancode);
-                if (bit) {
-                    if (ev.type == SDL_EVENT_KEY_DOWN) held |= bit;
-                    else held &= ~bit;
-                }
-            }
-        }
+        running = poll_desktop(window, &debug, &held, audio, &muted);
         if (!running) break;
 
         /* Game ticks stay paced by the audio queue (or the cabinet timer);
@@ -198,27 +213,7 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     }
 
     while (running && !layered) {
-        SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_EVENT_QUIT) {
-                running = 0;
-            } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-                held = 0;
-            } else if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
-                if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
-                    if (ev.key.scancode == SDL_SCANCODE_ESCAPE) running = 0;
-                    if (ev.key.scancode == SDL_SCANCODE_4 && audio) {
-                        muted = !muted;
-                        SDL_SetAudioStreamGain(audio, muted ? 0.0f : 1.0f);
-                    }
-                }
-                uint32_t bit = twinkle_cabinet_key(ev.key.scancode);
-                if (bit) {
-                    if (ev.type == SDL_EVENT_KEY_DOWN) held |= bit;
-                    else held &= ~bit;
-                }
-            }
-        }
+        running = poll_desktop(window, &debug, &held, audio, &muted);
         if (!running) break;
 
         if (audio) {
@@ -268,6 +263,7 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     }
 
     free(pixels);
+    inspector_close(&debug);
     if (audio) SDL_DestroyAudioStream(audio);
     twinkle_display_destroy(display);
     SDL_DestroyRenderer(renderer);
