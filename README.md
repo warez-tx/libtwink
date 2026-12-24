@@ -33,6 +33,7 @@ With Make:
 
 ```sh
 make test
+make test-desktop  # SDL3 + FreeType, dummy video and audio drivers
 ```
 
 With CMake:
@@ -46,3 +47,19 @@ ctest --test-dir build --output-on-failure
 ## Integration
 
 Add `libtwink` as a git submodule or CMake `add_subdirectory()` / `FetchContent` dependency and link `twink::twink`.
+
+### Read-only state inspector
+
+For `--debug`, set `TwinkleDesktopApp.debug_state` to a stable native object
+and `debug_root` to its `TwinkleDebugField` layout. Both must outlive the
+desktop loop. Use `offsetof` and `sizeof` for each member; pointers are
+shown as addresses, not followed. Structs and arrays expand on demand.
+Only visible rows are sampled on the SDL thread at 10 Hz. Freeze copies
+the object once without pausing the game. Escape closes the focused window.
+
+The Make and CMake desktop builds detect FreeType. For ports building
+`desktop.c` directly, define `TWINKLE_WITH_FREETYPE` and link `freetype2`
+via pkg-config. The inspector uses a local monospace font (Menlo on macOS,
+JetBrains Mono or DejaVu Sans Mono on Linux, Consolas on Windows). Set
+`TWINKLE_DEBUG_FONT` to override the font file. Without FreeType only the
+inspector is unavailable.

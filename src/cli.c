@@ -12,6 +12,7 @@ void twinkle_cli_print_usage(const char *prog) {
         "  -h, --help                     Show this help message and exit\n"
         "  --marquee                      Show the 9-column 14-segment LED marquee (off by default)\n"
         "  --float                        Keep the game window floating on top (off by default)\n"
+        "  --debug                        Open a separate live state inspector (where supported)\n"
         "  --autoplay, --perfect-great    Autoplay notes during Stage Gameplay\n"
         "  --unlock-all                   Unlock all songs and courses\n"
         "  --another-preview              Enable Another chart preview (where supported)\n"
@@ -45,6 +46,8 @@ TwinkleCliStatus twinkle_cli_parse(int argc, char **argv, TwinkleDesktopOptions 
             opts->show_marquee = true;
         } else if (strcmp(arg, "--float") == 0) {
             opts->float_window = true;
+        } else if (strcmp(arg, "--debug") == 0) {
+            opts->debug = true;
         } else if (strcmp(arg, "--no-video") == 0) {
             opts->no_video = true;
             opts->video_dir = NULL;

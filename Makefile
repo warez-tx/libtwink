@@ -17,10 +17,12 @@ DESKTOP_OBJS := $(BUILD)/display.o $(BUILD)/desktop.o
 
 SDL3_CFLAGS ?= $(shell pkg-config --cflags sdl3 2>/dev/null)
 SDL3_LIBS ?= $(shell pkg-config --libs sdl3 2>/dev/null)
+FREETYPE_LIBS ?= $(shell pkg-config --libs freetype2 2>/dev/null)
+FREETYPE_CFLAGS ?= $(if $(strip $(FREETYPE_LIBS)),-DTWINKLE_WITH_FREETYPE $(shell pkg-config --cflags freetype2))
 FFMPEG_CFLAGS ?= $(shell pkg-config --cflags libavformat libavcodec libavutil libswscale 2>/dev/null)
 FFMPEG_LIBS ?= $(shell pkg-config --libs libavformat libavcodec libavutil libswscale 2>/dev/null)
 
-.PHONY: all desktop test install clean
+.PHONY: all desktop test test-desktop install clean
 
 all: $(LIB) $(PC)
 
@@ -35,11 +37,13 @@ $(BUILD)/movie.o: src/movie.c | $(BUILD)
 $(BUILD)/display.o: src/display.c | $(BUILD)
 	$(CC) $(CFLAGS) $(SDL3_CFLAGS) -c $< -o $@
 
-$(BUILD)/desktop.o: src/desktop.c | $(BUILD)
-	$(CC) $(CFLAGS) $(SDL3_CFLAGS) -c $< -o $@
+$(BUILD)/desktop.o: src/desktop.c src/inspector.h src/inspector_font.h include/twinkle/debug.h include/twinkle/desktop.h include/twinkle/cli.h | $(BUILD)
+	$(CC) $(CFLAGS) $(SDL3_CFLAGS) $(FREETYPE_CFLAGS) -c $< -o $@
 
 $(BUILD)/%.o: src/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/cli.o: include/twinkle/cli.h
 
 $(LIB): $(OBJS)
 	ar rcs $@ $^
@@ -58,6 +62,12 @@ $(BUILD)/test_twinkle: tests/test_twinkle.c $(LIB)
 
 test: $(BUILD)/test_twinkle
 	./$(BUILD)/test_twinkle
+
+$(BUILD)/test_inspector: tests/test_inspector.c $(DESKTOP_LIB) $(LIB)
+	$(CC) $(CFLAGS) $(SDL3_CFLAGS) $(FREETYPE_CFLAGS) $^ $(SDL3_LIBS) $(FREETYPE_LIBS) $(FFMPEG_LIBS) $(LDFLAGS) -o $@
+
+test-desktop: $(BUILD)/test_inspector
+	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./$(BUILD)/test_inspector
 
 install: $(LIB) $(PC)
 	install -d "$(DESTDIR)$(LIBDIR)" "$(DESTDIR)$(INCLUDEDIR)/twinkle" "$(DESTDIR)$(PKGCONFIGDIR)"

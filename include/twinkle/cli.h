@@ -26,6 +26,7 @@ typedef struct TwinkleDesktopOptions {
     const char *frames_dir;
     bool smooth_notes;
     int render_scale;
+    bool debug;
 } TwinkleDesktopOptions;
 
 typedef enum TwinkleCliStatus {

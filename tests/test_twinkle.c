@@ -435,15 +435,17 @@ static void test_cli_parse(void) {
     char *argv_default[] = { "run" };
     assert(twinkle_cli_parse(1, argv_default, &opts) == TWINKLE_CLI_OK);
     assert(!opts.show_marquee && !opts.float_window && !opts.no_video && !opts.autoplay);
+    assert(!opts.debug);
 
     char *argv_full[] = {
-        "run", "--video-dir", "/tmp/v", "--no-video", "--marquee", "--float",
+        "run", "--video-dir", "/tmp/v", "--no-video", "--marquee", "--float", "--debug",
         "--autoplay", "--unlock-all", "--another-preview", "--show-device-check",
         "--song-select-timeout", "99", "--backup", "/tmp/b", "--sound-hdd", "/tmp/s",
         "--program", "/tmp/p", "--frames", "/tmp/f", "--intro-video", "/tmp/i"
     };
     assert(twinkle_cli_parse((int)(sizeof(argv_full) / sizeof(argv_full[0])), argv_full, &opts) == TWINKLE_CLI_OK);
     assert(opts.show_marquee && opts.float_window && opts.no_video && opts.video_dir == NULL);
+    assert(opts.debug);
     assert(opts.autoplay && opts.unlock_all && opts.another_preview && opts.show_device_check);
     assert(opts.song_select_timeout == 99);
     assert(strcmp(opts.backup_path, "/tmp/b") == 0);
