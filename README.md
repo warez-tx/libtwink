@@ -54,6 +54,9 @@ For `--debug`, set `TwinkleDesktopApp.debug_state` to a stable native object
 and `debug_root` to its `TwinkleDebugField` layout. Both must outlive the
 desktop loop. Use `offsetof` and `sizeof` for each member; pointers are
 shown as addresses, not followed. Structs and arrays expand on demand.
+An optional scalar `label` callback receives the displayed root (including
+frozen snapshots) and integer value. Return a name to display `NAME (value)`
+or `NULL` for the raw number. Values outside `int64_t` remain numeric.
 Only visible rows are sampled on the SDL thread at 10 Hz. Freeze copies
 the object once without pausing the game. Escape closes the focused window.
 
