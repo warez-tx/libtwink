@@ -1,3 +1,4 @@
+#undef NDEBUG
 #include <assert.h>
 #include "twinkle/audio.h"
 #include "twinkle/desktop.h"
@@ -14,21 +15,34 @@ static void test_range_and_snapshot(void) {
     SDL_Window *game = SDL_CreateWindow("game", 640, 480, 0);
     Inspector view = {0};
     assert(game && inspector_open(&view, &root, data, game));
+    assert(inspector_font(&view.font, view.renderer, 2));
+    assert(view.font.glyph['A'].h == 40);
     inspector_draw(&view);
     SDL_Event move = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_DOWN}};
     inspector_event(&view, &move);
     assert(view.selected == 1);
     assert(view.count == 2);
-    for (int i = 0; i < 3; ++i) inspector_toggle(&view, view.count - 1);
+    SDL_Event click = {.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT,
+                                  .x = 40, .y = INSPECTOR_TOP + INSPECTOR_LINE + 5}};
+    inspector_event(&view, &click);
+    assert(view.rows[1].open);
+    for (int i = 0; i < 2; ++i) inspector_toggle(&view, view.count - 1);
     assert(view.count == 2 + 16 + 64 + 64);
     InspectorRow *last = &view.rows[view.count - 1];
     assert(last->offset == sizeof data - 1);
     data[last->offset] = -42;
-    inspector_freeze(&view);
+    int width;
+    inspector_page(&view, &width);
+    click.button.x = width - 60;
+    click.button.y = 28;
+    inspector_event(&view, &click);
+    assert(view.snapshot);
     data[last->offset] = 23;
     char text[32];
     inspector_value(last, view.snapshot, 100, text, sizeof text);
     assert(!strcmp(text, "-42"));
+    inspector_event(&view, &click);
+    assert(!view.snapshot);
     inspector_value(last, view.state, 200, text, sizeof text);
     assert(!strcmp(text, "23") && last->changed_until > 200);
     inspector_toggle(&view, 1);
