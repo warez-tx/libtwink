@@ -43,14 +43,12 @@ enum {
     TWINKLE_MARQUEE_COLUMNS = 9
 };
 
-/* 9-column 14-segment Twinklele cabinet LED marquee state. */
-typedef struct TwinkleMarquee {
-    char columns[TWINKLE_MARQUEE_COLUMNS + 1];
-} TwinkleMarquee;
+/* 9-column 14-segment Twinkle cabinet LED output, plus a NUL terminator. */
+typedef char TwinkleMarqueeColumns[TWINKLE_MARQUEE_COLUMNS + 1];
 
 /* Cabinet lamp & turntable state. */
 typedef struct TwinkleIoState {
-    TwinkleMarquee marquee;
+    TwinkleMarqueeColumns marqueeColumns;
     uint32_t held_keys;
     uint32_t prev_keys;
     uint32_t edge_keys;
@@ -58,6 +56,8 @@ typedef struct TwinkleIoState {
     uint8_t panel_lamps;
     uint8_t turntable_pos[2];
 } TwinkleIoState;
+
+#define TWINKLE_IO_MARQUEE_TEXT(io) ((io)->marqueeColumns)
 
 void twinkle_io_reset(TwinkleIoState *io);
 

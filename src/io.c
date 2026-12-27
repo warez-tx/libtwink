@@ -10,8 +10,8 @@
 void twinkle_io_reset(TwinkleIoState *io) {
     if (!io) return;
     memset(io, 0, sizeof(*io));
-    memset(io->marquee.columns, ' ', TWINKLE_MARQUEE_COLUMNS);
-    io->marquee.columns[TWINKLE_MARQUEE_COLUMNS] = '\0';
+    memset(io->marqueeColumns, ' ', TWINKLE_MARQUEE_COLUMNS);
+    io->marqueeColumns[TWINKLE_MARQUEE_COLUMNS] = '\0';
 }
 
 int twinkle_io_panel_command(TwinkleIoState *io, uint16_t cmd) {
@@ -21,7 +21,7 @@ int twinkle_io_panel_command(TwinkleIoState *io, uint16_t cmd) {
         int col = (int)((cmd >> 8) & 0x0fu);
         char ch = (char)(cmd & 0xffu);
         if (col < TWINKLE_MARQUEE_COLUMNS) {
-            io->marquee.columns[col] = ch ? ch : ' ';
+            io->marqueeColumns[col] = ch ? ch : ' ';
         }
         return 1;
     }

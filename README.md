@@ -48,6 +48,11 @@ ctest --test-dir build --output-on-failure
 
 Add `libtwink` as a git submodule or CMake `add_subdirectory()` / `FetchContent` dependency and link `twink::twink`.
 
+Ports using `twinkle_desktop_run` accept `--volume PERCENT` (0 to 100,
+default 100). For example, `./run --volume 10` sets the SDL output to 10%
+without changing the game mixer or timing. Press `4` to toggle mute;
+unmuting restores the configured volume.
+
 ### Read-only state inspector
 
 For `--debug`, set `TwinkleDesktopApp.debug_state` to a stable native object
@@ -59,6 +64,7 @@ frozen snapshots) and integer value. Return a name to display `NAME (value)`
 or `NULL` for the raw number. Values outside `int64_t` remain numeric.
 Only visible rows are sampled on the SDL thread at 10 Hz. Freeze copies
 the object once without pausing the game. Escape closes the focused window.
+Drag either divider in the Field / Type / Value header to resize the columns.
 
 The Make and CMake desktop builds detect FreeType. For ports building
 `desktop.c` directly, define `TWINKLE_WITH_FREETYPE` and link `freetype2`

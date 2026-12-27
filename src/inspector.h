@@ -17,6 +17,12 @@ typedef struct InspectorRow {
     Uint64 previous, changed_until;
 } InspectorRow;
 
+typedef enum InspectorDivider {
+    INSPECTOR_DIVIDER_NONE,
+    INSPECTOR_DIVIDER_TYPE,
+    INSPECTOR_DIVIDER_VALUE
+} InspectorDivider;
+
 typedef struct Inspector {
     SDL_Window *window;
     SDL_Renderer *renderer;
@@ -26,6 +32,9 @@ typedef struct Inspector {
     InspectorRow *rows;
     int count, first, selected;
     float scroll;
+    float type_column, value_column;
+    InspectorDivider divider;
+    int divider_offset;
     Uint64 next_draw;
 } Inspector;
 
@@ -125,9 +134,29 @@ static bool inspector_open(Inspector *view, const TwinkleDebugField *root,
     return true;
 }
 
+#define INSPECTOR_HEADER 56
 #define INSPECTOR_TOP 86
 #define INSPECTOR_LINE 26
 #define INSPECTOR_FOOT 32
+#define INSPECTOR_MIN_FIELD_WIDTH 108
+#define INSPECTOR_MIN_TYPE_WIDTH 72
+#define INSPECTOR_MIN_VALUE_WIDTH 116
+#define INSPECTOR_VALUE_INSET 20
+
+typedef struct InspectorColumns {
+    int type_x, value_x;
+} InspectorColumns;
+
+static InspectorColumns inspector_columns(const Inspector *view, int width) {
+    int default_value = SDL_min(width * 65 / 100, width - INSPECTOR_VALUE_INSET - 24 * 9);
+    int value_x = view->value_column > 0 ? (int)SDL_roundf(view->value_column * width) : default_value;
+    int type_x = view->type_column > 0 ? (int)SDL_roundf(view->type_column * width) :
+                 SDL_min(width * 39 / 100, default_value - 108);
+    value_x = SDL_clamp(value_x, INSPECTOR_MIN_FIELD_WIDTH + INSPECTOR_MIN_TYPE_WIDTH,
+                       width - INSPECTOR_MIN_VALUE_WIDTH);
+    type_x = SDL_clamp(type_x, INSPECTOR_MIN_FIELD_WIDTH, value_x - INSPECTOR_MIN_TYPE_WIDTH);
+    return (InspectorColumns){type_x, value_x};
+}
 
 static int inspector_page(Inspector *view, int *width) {
     int w, h;
@@ -156,9 +185,8 @@ static void inspector_event(Inspector *view, const SDL_Event *ev) {
         inspector_close(view);
         return;
     case SDL_EVENT_MOUSE_WHEEL: {
-        float delta = ev->wheel.y;
-        if (ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) delta = -delta;
-        view->scroll += delta * 3;
+        /* SDL's delta already reflects the system scroll direction. */
+        view->scroll += ev->wheel.y * 3;
         view->first -= (int)view->scroll;
         view->scroll -= (int)view->scroll;
         break;
@@ -169,6 +197,15 @@ static void inspector_event(Inspector *view, const SDL_Event *ev) {
         int y = (int)ev->button.y;
         if (x >= width - 9 && y >= INSPECTOR_TOP && y < INSPECTOR_TOP + page * INSPECTOR_LINE) {
             view->first = (y - INSPECTOR_TOP) * view->count / (page * INSPECTOR_LINE) - page / 2;
+        } else if (y >= INSPECTOR_HEADER && y < INSPECTOR_TOP) {
+            InspectorColumns columns = inspector_columns(view, width);
+            if (abs(x - (columns.type_x - 4)) <= 6) {
+                view->divider = INSPECTOR_DIVIDER_TYPE;
+                view->divider_offset = columns.type_x - x;
+            } else if (abs(x - (columns.value_x - 4)) <= 6) {
+                view->divider = INSPECTOR_DIVIDER_VALUE;
+                view->divider_offset = columns.value_x - x;
+            }
         } else if (y < INSPECTOR_TOP) {
             if (y < 12 || y >= 44) return;
             if (x >= width - 116 && x < width - 16) inspector_freeze(view);
@@ -185,6 +222,30 @@ static void inspector_event(Inspector *view, const SDL_Event *ev) {
         }
         break;
     }
+    case SDL_EVENT_MOUSE_MOTION: {
+        if (!view->divider) return;
+        if (!(ev->motion.state & SDL_BUTTON_LMASK)) {
+            view->divider = INSPECTOR_DIVIDER_NONE;
+            break;
+        }
+        InspectorColumns columns = inspector_columns(view, width);
+        int x = (int)ev->motion.x + view->divider_offset;
+        if (view->divider == INSPECTOR_DIVIDER_TYPE) {
+            x = SDL_clamp(x, INSPECTOR_MIN_FIELD_WIDTH, columns.value_x - INSPECTOR_MIN_TYPE_WIDTH);
+            view->type_column = (float)x / width;
+        } else {
+            x = SDL_clamp(x, columns.type_x + INSPECTOR_MIN_TYPE_WIDTH, width - INSPECTOR_MIN_VALUE_WIDTH);
+            view->value_column = (float)x / width;
+        }
+        break;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (ev->button.button != SDL_BUTTON_LEFT || !view->divider) return;
+        view->divider = INSPECTOR_DIVIDER_NONE;
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        view->divider = INSPECTOR_DIVIDER_NONE;
+        break;
     case SDL_EVENT_KEY_DOWN: {
         InspectorRow *row = &view->rows[selected];
         follow = true;
@@ -242,6 +303,97 @@ static void inspector_text(Inspector *view, int x, int y, Uint32 color, const ch
     }
 }
 
+static void inspector_column_text(Inspector *view, int x, int y, int end, Uint32 color,
+                                  const char *text) {
+    int room = (end - x - 8) / 9;
+    if (room <= 0) return;
+    if (strlen(text) <= (size_t)room) {
+        inspector_text(view, x, y, color, text);
+    } else {
+        char shortened[96];
+        room = SDL_min(room, (int)sizeof shortened - 1);
+        if (room > 3) snprintf(shortened, sizeof shortened, "%.*s...", room - 3, text);
+        else snprintf(shortened, sizeof shortened, "%.*s", room, text);
+        inspector_text(view, x, y, color, shortened);
+    }
+}
+
+static bool inspector_is_char(const TwinkleDebugField *field) {
+    return field->size == 1 && !field->label &&
+           (field->kind == TWINKLE_DEBUG_SIGNED || field->kind == TWINKLE_DEBUG_UNSIGNED) &&
+           field->type && !strcmp(field->type, "char");
+}
+
+/* The inspector font covers ASCII. Escape other bytes instead of hiding them. */
+static size_t inspector_escape_char(unsigned char ch, char quote, char escaped[5]) {
+    if (ch == quote || ch == '\\') {
+        escaped[0] = '\\';
+        escaped[1] = (char)ch;
+        return 2;
+    }
+    if (ch >= 32 && ch < 127) {
+        escaped[0] = (char)ch;
+        return 1;
+    }
+    const char *escape = ch == '\0' ? "\\0" : ch == '\n' ? "\\n" :
+                         ch == '\r' ? "\\r" : ch == '\t' ? "\\t" : NULL;
+    if (escape) {
+        memcpy(escaped, escape, 2);
+        return 2;
+    }
+    snprintf(escaped, 5, "\\x%02X", (unsigned)ch);
+    return 4;
+}
+
+static void inspector_string(const unsigned char *src, size_t length, char *text, size_t capacity) {
+    while (length && !*src) {
+        ++src;
+        --length;
+    }
+    while (length && !src[length - 1]) --length;
+
+    size_t used = 0;
+    text[used++] = '"';
+    for (size_t i = 0; i < length; ++i) {
+        char escaped[5];
+        size_t n = inspector_escape_char(src[i], '"', escaped);
+        bool more = i + 1 < length;
+        if (used + n + (more ? 5 : 2) > capacity) {
+            memcpy(text + used, "...", 3);
+            used += 3;
+            break;
+        }
+        memcpy(text + used, escaped, n);
+        used += n;
+    }
+    text[used++] = '"';
+    text[used] = '\0';
+}
+
+static void inspector_labeled_value(char *text, size_t capacity, const char *label, int64_t value) {
+    if (!capacity) return;
+    char number[32];
+    snprintf(number, sizeof number, " (%lld)", (long long)value);
+    size_t length = strlen(label);
+    size_t tail = strlen(number);
+    size_t room = capacity - 1;
+    if (room < tail + SDL_min(length, 4)) tail = 0;
+    room -= tail;
+    if (length <= room) {
+        memcpy(text, label, length);
+    } else {
+        length = room;
+        if (room >= 4) {
+            memcpy(text, label, room - 3);
+            memcpy(text + room - 3, "...", 3);
+        } else {
+            memcpy(text, label, room);
+        }
+    }
+    memcpy(text + length, number, tail);
+    text[length + tail] = '\0';
+}
+
 static void inspector_value(InspectorRow *row, const unsigned char *base, Uint64 now,
                             char *text, size_t capacity) {
     const TwinkleDebugField *field = row->field;
@@ -250,7 +402,10 @@ static void inspector_value(InspectorRow *row, const unsigned char *base, Uint64
         return;
     }
     if (field->kind == TWINKLE_DEBUG_ARRAY) {
-        snprintf(text, capacity, "[%zu]", row->range ? row->range : field->count);
+        if (!row->range && capacity >= 6 && field->children && inspector_is_char(field->children))
+            inspector_string(base + row->offset, SDL_min(field->count, field->size), text, capacity);
+        else
+            snprintf(text, capacity, "[%zu]", row->range ? row->range : field->count);
         return;
     }
     /* Packed members may be unaligned. Pointers are numbers, never followed. */
@@ -264,6 +419,12 @@ static void inspector_value(InspectorRow *row, const unsigned char *base, Uint64
     if (row->sampled && row->previous != value) row->changed_until = now + 450;
     row->previous = value;
     row->sampled = true;
+    if (inspector_is_char(field)) {
+        char escaped[5];
+        int n = (int)inspector_escape_char(*src, '\'', escaped);
+        snprintf(text, capacity, "'%.*s'", n, escaped);
+        return;
+    }
     if (field->kind == TWINKLE_DEBUG_POINTER) {
         snprintf(text, capacity, "0x%llx", (unsigned long long)value);
         return;
@@ -276,11 +437,8 @@ static void inspector_value(InspectorRow *row, const unsigned char *base, Uint64
         return;
     }
     const char *label = field->label ? field->label(base, (int64_t)value) : NULL;
-    if (label && *label) {
-        int length = snprintf(text, capacity, "%s (%lld)", label, (long long)value);
-        if (length >= 0 && (size_t)length < capacity) return;
-    }
-    snprintf(text, capacity, "%lld", (long long)value);
+    if (label && *label) inspector_labeled_value(text, capacity, label, (int64_t)value);
+    else snprintf(text, capacity, "%lld", (long long)value);
 }
 
 static void inspector_button(Inspector *view, int x, int width, const char *text, Uint32 color) {
@@ -314,8 +472,9 @@ static void inspector_draw(Inspector *view) {
     SDL_SetRenderScale(r, density, density);
     inspector_color(r, 0x15181e);
     SDL_RenderClear(r);
-    int type_x = width * 53 / 100;
-    inspector_box(r, 0, 0, width, 56, 0x20242c);
+    InspectorColumns columns = inspector_columns(view, width);
+    int type_x = columns.type_x, value_x = columns.value_x;
+    inspector_box(r, 0, 0, width, INSPECTOR_HEADER, 0x20242c);
     inspector_text(view, 18, 28, bright, view->rows[0].field->type);
     Uint32 mode = view->snapshot ? 0xfbbf78 : accent;
     inspector_box(r, 120, 25, 8, 6, mode);
@@ -323,10 +482,14 @@ static void inspector_draw(Inspector *view) {
     inspector_text(view, 136, 28, mode, view->snapshot ? "Frozen" : "Live  10 Hz");
     inspector_button(view, width - 262, 136, "Collapse all", 0x343a46);
     inspector_button(view, width - 116, 100, view->snapshot ? "Resume" : "Freeze", 0x3758a5);
-    inspector_box(r, 0, 56, width, 29, 0x1a1e25);
+    inspector_box(r, 0, INSPECTOR_HEADER, width, INSPECTOR_TOP - INSPECTOR_HEADER - 1, 0x1a1e25);
+    inspector_box(r, type_x - 4, INSPECTOR_HEADER + 5, 2, 19,
+                  view->divider == INSPECTOR_DIVIDER_TYPE ? accent : 0x627894);
+    inspector_box(r, value_x - 4, INSPECTOR_HEADER + 5, 2, 19,
+                  view->divider == INSPECTOR_DIVIDER_VALUE ? accent : 0x627894);
     inspector_text(view, 18, 70, muted, "Field");
     inspector_text(view, type_x, 70, muted, "Type");
-    inspector_text(view, width - 65, 70, muted, "Value");
+    inspector_text(view, value_x, 70, muted, "Value");
     inspector_box(r, 0, 85, width, 1, 0x333943);
 
     for (int i = 0; i < page && i + view->first < view->count; ++i) {
@@ -337,26 +500,23 @@ static void inspector_draw(Inspector *view) {
         if (row->range) snprintf(label, sizeof label, "[%zu..%zu]", row->index, row->index + row->range - 1);
         else if (!field->name) snprintf(label, sizeof label, "[%zu]", row->index);
         else snprintf(label, sizeof label, "%s", field->name);
-        int x = 22 + row->depth * 18;
-        size_t capacity = SDL_clamp((width - x - 80) / 9, 22, (int)sizeof value);
+        int depth = SDL_min(row->depth, SDL_max(0, (type_x - 82) / 18));
+        int x = 22 + depth * 18;
+        size_t capacity = SDL_clamp((width - INSPECTOR_VALUE_INSET - value_x) / 9 + 1, 1, (int)sizeof value);
         inspector_value(row, view->snapshot ? view->snapshot : view->state, now, value, capacity);
         bool changed = row->changed_until > now;
         if (at == view->selected) {
             inspector_box(r, 0, y, width, INSPECTOR_LINE, 0x233451);
             inspector_box(r, 0, y, 3, INSPECTOR_LINE, 0x739fff);
         } else if (changed) inspector_box(r, 0, y, width, INSPECTOR_LINE, 0x30281f);
-        int right = width - 20 - 9 * (int)strlen(value);
+        int right = width - INSPECTOR_VALUE_INSET - 9 * (int)strlen(value);
         int middle = y + INSPECTOR_LINE / 2;
-        for (int depth = 1; depth < row->depth; ++depth)
-            inspector_box(r, 22 + depth * 18, y, 1, INSPECTOR_LINE, 0x343b48);
+        for (int level = 1; level < depth; ++level)
+            inspector_box(r, 22 + level * 18, y, 1, INSPECTOR_LINE, 0x343b48);
         if (field->count) inspector_arrow(r, x, middle, row->open);
-        x += 15;
-        int room = (right - x - 9) / 9;
-        if (room > 3 && (int)strlen(label) > room) strcpy(label + room - 3, "...");
-        inspector_text(view, x, middle, field->count ? 0x9cc1ff : bright, label);
-        if (!row->range && x + 9 * (int)strlen(label) + 8 < type_x &&
-            type_x + 9 * (int)strlen(field->type) + 8 < right)
-            inspector_text(view, type_x, middle, muted, field->type);
+        inspector_column_text(view, x + 15, middle, type_x, field->count ? 0x9cc1ff : bright, label);
+        if (!row->range)
+            inspector_column_text(view, type_x, middle, value_x, muted, field->type);
         inspector_text(view, right, middle, changed ? 0xffbe76 : field->count ? muted : accent, value);
     }
     if (view->count > page) {

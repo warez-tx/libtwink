@@ -39,7 +39,7 @@ static void maybe_capture_frame(CaptureTracker *tr, const char *frames_dir,
 }
 
 static bool poll_desktop(SDL_Window *game, Inspector *debug, uint32_t *held,
-                         SDL_AudioStream *audio, int *muted) {
+                         SDL_AudioStream *audio, float gain, bool *muted) {
     SDL_Event ev;
     SDL_WindowID id = SDL_GetWindowID(game);
     while (SDL_PollEvent(&ev)) {
@@ -58,7 +58,7 @@ static bool poll_desktop(SDL_Window *game, Inspector *debug, uint32_t *held,
             if (ev.key.scancode == SDL_SCANCODE_ESCAPE) return false;
             if (ev.key.scancode == SDL_SCANCODE_4 && audio) {
                 *muted = !*muted;
-                SDL_SetAudioStreamGain(audio, *muted ? 0.0f : 1.0f);
+                SDL_SetAudioStreamGain(audio, *muted ? 0.0f : gain);
             }
         }
         uint32_t bit = twinkle_cabinet_key(ev.key.scancode);
@@ -116,9 +116,10 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
         fprintf(stderr, "State inspector unavailable: %s\n", SDL_GetError());
 
     const SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, TWINKLE_AUDIO_RATE };
+    const float gain = opts.volume_percent / 100.0f;
     SDL_AudioStream *audio = SDL_OpenAudioDeviceStream(
         SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-    if (!audio || !SDL_ResumeAudioStreamDevice(audio)) {
+    if (!audio || !SDL_SetAudioStreamGain(audio, gain) || !SDL_ResumeAudioStreamDevice(audio)) {
         fprintf(stderr, "Audio unavailable; using timer pacing: %s\n", SDL_GetError());
         if (audio) SDL_DestroyAudioStream(audio);
         audio = NULL;
@@ -128,7 +129,7 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     float stereo[2 * TWINKLE_AUDIO_MAX_FRAMES];
     const int tick_audio_bytes = (int)sizeof(stereo);
     uint32_t held = 0;
-    int muted = 0;
+    bool muted = false;
     uint64_t deadline = 0;
     unsigned char marquee[TWINKLE_MARQUEE_COLUMNS] = { 0 };
     int running = pixels != NULL;
@@ -142,7 +143,7 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     if (smooth) SDL_SetRenderVSync(renderer, 1);
 
     while (running && layered) {
-        running = poll_desktop(window, &debug, &held, audio, &muted);
+        running = poll_desktop(window, &debug, &held, audio, gain, &muted);
         if (!running) break;
 
         /* Game ticks stay paced by the audio queue (or the cabinet timer);
@@ -213,7 +214,7 @@ int twinkle_desktop_run(const TwinkleDesktopApp *app, int argc, char **argv) {
     }
 
     while (running && !layered) {
-        running = poll_desktop(window, &debug, &held, audio, &muted);
+        running = poll_desktop(window, &debug, &held, audio, gain, &muted);
         if (!running) break;
 
         if (audio) {

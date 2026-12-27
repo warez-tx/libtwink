@@ -92,14 +92,14 @@ static void test_audio_loop_dedup_and_stereo(void) {
 static void test_io_marquee_and_backup(void) {
     TwinkleIoState io;
     twinkle_io_reset(&io);
-    assert(strcmp(io.marquee.columns, "         ") == 0);
+    assert(strcmp(io.marqueeColumns, "         ") == 0);
 
     const char *msg = "3RD STYLE";
     for (int i = 0; i < TWINKLE_MARQUEE_COLUMNS; i++) {
         uint16_t pkt = (uint16_t)(0x1000u | ((unsigned)i << 8) | (unsigned char)msg[i]);
         assert(twinkle_io_panel_command(&io, pkt) == 1);
     }
-    assert(strcmp(io.marquee.columns, "3RD STYLE") == 0);
+    assert(strcmp(io.marqueeColumns, "3RD STYLE") == 0);
     assert(twinkle_io_panel_command(&io, 0x0013u) == 0);
 
     twinkle_io_update_input(&io, TWINKLE_START_1P | TWINKLE_VEFX, 3, -2);
@@ -436,6 +436,7 @@ static void test_cli_parse(void) {
     assert(twinkle_cli_parse(1, argv_default, &opts) == TWINKLE_CLI_OK);
     assert(!opts.show_marquee && !opts.float_window && !opts.no_video && !opts.autoplay);
     assert(!opts.debug);
+    assert(opts.volume_percent == 100);
 
     char *argv_full[] = {
         "run", "--video-dir", "/tmp/v", "--no-video", "--marquee", "--float", "--debug",
@@ -469,6 +470,22 @@ static void test_cli_parse(void) {
 
     char *argv_bad_timeout[] = { "run", "--song-select-timeout", "0" };
     assert(twinkle_cli_parse(3, argv_bad_timeout, &opts) == TWINKLE_CLI_ERROR);
+
+    char *argv_volume[] = { "run", "--volume", "10" };
+    assert(twinkle_cli_parse(3, argv_volume, &opts) == TWINKLE_CLI_OK);
+    assert(opts.volume_percent == 10);
+    argv_volume[2] = "0";
+    assert(twinkle_cli_parse(3, argv_volume, &opts) == TWINKLE_CLI_OK);
+    assert(opts.volume_percent == 0);
+    argv_volume[2] = "100";
+    assert(twinkle_cli_parse(3, argv_volume, &opts) == TWINKLE_CLI_OK);
+    assert(opts.volume_percent == 100);
+    assert(twinkle_cli_parse(2, argv_volume, &opts) == TWINKLE_CLI_ERROR);
+    char *invalid_volumes[] = { "", "-1", "101", "10.5", "loud" };
+    for (size_t i = 0; i < sizeof(invalid_volumes) / sizeof(invalid_volumes[0]); ++i) {
+        argv_volume[2] = invalid_volumes[i];
+        assert(twinkle_cli_parse(3, argv_volume, &opts) == TWINKLE_CLI_ERROR);
+    }
     printf("test_cli_parse: ok\n");
 }
 

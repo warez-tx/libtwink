@@ -14,11 +14,97 @@ static const TwinkleDebugField array = {"data", "signed char[]", 0, sizeof data,
                                         TWINKLE_DEBUG_ARRAY, sizeof data, &element, NULL};
 static const TwinkleDebugField root = {"g", "State", 0, sizeof data, TWINKLE_DEBUG_STRUCT, 1, &array, NULL};
 
+static void test_character_values(void) {
+    const TwinkleDebugField character = {NULL, "char", 0, 1, TWINKLE_DEBUG_SIGNED, 0, NULL, NULL};
+    const TwinkleDebugField bytes = {NULL, "unsigned char", 0, 1, TWINKLE_DEBUG_UNSIGNED, 0, NULL, NULL};
+    const TwinkleDebugField string = {"text", "char[]", 0, 4, TWINKLE_DEBUG_ARRAY, 4, &character, NULL};
+    const TwinkleDebugField blob = {"bytes", "unsigned char[]", 0, 4, TWINKLE_DEBUG_ARRAY, 4, &bytes, NULL};
+    const unsigned char input[] = {'A', '\n', '"', 'B', 'X', '\0', 0xff};
+    char text[32];
+    InspectorRow row = {.field = &character};
+    inspector_value(&row, input, 10, text, sizeof text);
+    assert(!strcmp(text, "'A'"));
+    row.offset = 1;
+    inspector_value(&row, input, 20, text, sizeof text);
+    assert(!strcmp(text, "'\\n'") && row.changed_until > 20);
+    row.offset = 6;
+    inspector_value(&row, input, 30, text, sizeof text);
+    assert(!strcmp(text, "'\\xFF'"));
+    row = (InspectorRow){.field = &string};
+    inspector_value(&row, input, 40, text, sizeof text);
+    assert(!strcmp(text, "\"A\\n\\\"B\""));
+    inspector_value(&row, input, 40, text, 7);
+    assert(!strcmp(text, "\"A...\""));
+    row.offset = 3;
+    inspector_value(&row, input, 40, text, sizeof text);
+    assert(!strcmp(text, "\"BX\\0\\xFF\""));
+    const unsigned char padded[] = {0, 'O', 'K', 0, 'X'};
+    row.offset = 0;
+    inspector_value(&row, padded, 40, text, sizeof text);
+    assert(!strcmp(text, "\"OK\""));
+    const unsigned char empty[4] = {0};
+    inspector_value(&row, empty, 40, text, sizeof text);
+    assert(!strcmp(text, "\"\""));
+    row = (InspectorRow){.field = &bytes};
+    inspector_value(&row, input, 50, text, sizeof text);
+    assert(!strcmp(text, "65"));
+    row.field = &blob;
+    inspector_value(&row, input, 50, text, sizeof text);
+    assert(!strcmp(text, "[4]"));
+}
+
+static void test_narrow_labels(void) {
+    char text[32];
+    inspector_labeled_value(text, sizeof text, "DOUBLE_PLAY_DISABLED", 0);
+    assert(!strcmp(text, "DOUBLE_PLAY_DISABLED (0)"));
+    inspector_labeled_value(text, 20, "DOUBLE_PLAY_DISABLED", 0);
+    assert(!strcmp(text, "DOUBLE_PLAY_... (0)"));
+    inspector_labeled_value(text, 20, "DOUBLE_PLAY_ENABLED", 2);
+    assert(!strcmp(text, "DOUBLE_PLAY_... (2)"));
+    inspector_labeled_value(text, 9, "DOUBLE_PLAY_DISABLED", 0);
+    assert(!strcmp(text, "D... (0)"));
+    inspector_labeled_value(text, 5, "DOUBLE_PLAY_DISABLED", 0);
+    assert(!strcmp(text, "D..."));
+}
+
+static void test_column_resize(Inspector *view) {
+    assert(SDL_SetWindowSize(view->window, 520, 400));
+    int width;
+    inspector_page(view, &width);
+    InspectorColumns initial = inspector_columns(view, width);
+    assert(width - INSPECTOR_VALUE_INSET - initial.value_x >= 9 * (int)strlen("DOUBLE_PLAY_DISABLED (0)"));
+    SDL_Event click = {.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT,
+                                  .x = (float)(initial.value_x - 4), .y = INSPECTOR_HEADER + 8}};
+    inspector_event(view, &click);
+    SDL_Event move = {.motion = {.type = SDL_EVENT_MOUSE_MOTION, .state = SDL_BUTTON_LMASK,
+                                 .x = click.button.x + 40}};
+    inspector_event(view, &move);
+    InspectorColumns resized = inspector_columns(view, width);
+    assert(resized.type_x == initial.type_x && resized.value_x == initial.value_x + 40);
+    click.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    inspector_event(view, &click);
+    move.motion.x += 20;
+    inspector_event(view, &move);
+    assert(inspector_columns(view, width).value_x == resized.value_x);
+
+    click.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    click.button.x = (float)(resized.type_x - 4);
+    inspector_event(view, &click);
+    move.motion.x = (float)width;
+    inspector_event(view, &move);
+    InspectorColumns clamped = inspector_columns(view, width);
+    assert(clamped.type_x > initial.type_x && clamped.type_x < clamped.value_x);
+    assert(clamped.value_x == resized.value_x);
+    click.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    inspector_event(view, &click);
+}
+
 static void test_range_and_snapshot(void) {
     assert(SDL_Init(SDL_INIT_VIDEO));
     SDL_Window *game = SDL_CreateWindow("game", 640, 480, 0);
     Inspector view = {0};
     assert(game && inspector_open(&view, &root, data, game));
+    test_column_resize(&view);
     assert(inspector_font(&view.font, view.renderer, 2));
     assert(view.font.glyph['A'].h == 40);
     inspector_draw(&view);
@@ -32,6 +118,17 @@ static void test_range_and_snapshot(void) {
     assert(view.rows[1].open);
     for (int i = 0; i < 2; ++i) inspector_toggle(&view, view.count - 1);
     assert(view.count == 2 + 16 + 64 + 64);
+    SDL_Event wheel = {.wheel = {.type = SDL_EVENT_MOUSE_WHEEL, .y = -1,
+                                 .direction = SDL_MOUSEWHEEL_NORMAL}};
+    inspector_event(&view, &wheel);
+    assert(view.first == 3);
+    wheel.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
+    inspector_event(&view, &wheel);
+    assert(view.first == 6);
+    wheel.wheel.y = 1;
+    inspector_event(&view, &wheel);
+    assert(view.first == 3);
+
     InspectorRow *last = &view.rows[view.count - 1];
     assert(last->offset == sizeof data - 1);
     data[last->offset] = -42;
@@ -47,7 +144,7 @@ static void test_range_and_snapshot(void) {
     inspector_value(last, view.snapshot, 100, text, sizeof text);
     assert(!strcmp(text, "SAMPLE (-42)"));
     inspector_value(last, view.snapshot, 101, text, 8);
-    assert(!strcmp(text, "-42"));
+    assert(!strcmp(text, "SAMPLE"));
     inspector_value(last, view.state, 102, text, sizeof text);
     assert(!strcmp(text, "-42") && !last->changed_until);
     data[last->offset] = 23;
@@ -128,6 +225,8 @@ static void layer(void *userdata, uint32_t *pixels, int scale, int phase, Twinkl
 }
 
 int main(void) {
+    test_character_values();
+    test_narrow_labels();
     test_range_and_snapshot();
     char *args[] = {"test", "--marquee", "--debug", "--smooth-notes"};
     for (int argc = 2; argc <= 4; ++argc) {

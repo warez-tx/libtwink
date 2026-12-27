@@ -27,6 +27,7 @@ typedef struct TwinkleDesktopOptions {
     bool smooth_notes;
     int render_scale;
     bool debug;
+    int volume_percent;
 } TwinkleDesktopOptions;
 
 typedef enum TwinkleCliStatus {

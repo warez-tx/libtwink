@@ -22,6 +22,7 @@ void twinkle_cli_print_usage(const char *prog) {
         "  --no-video                     Disable Video CD playback\n"
         "  --intro-video FILE             Override intro video MPEG track\n"
         "  --sound-hdd FILE               Sound HDD image (.img)\n"
+        "  --volume PERCENT               Desktop audio volume (0-100, default 100)\n"
         "  --backup FILE                  Backup RAM file path\n"
         "  --frames DIR                   Save screen snapshots as BMPs\n"
         "  --smooth-notes                 Draw notes between game ticks at the display refresh rate\n"
@@ -34,6 +35,7 @@ void twinkle_cli_print_usage(const char *prog) {
 TwinkleCliStatus twinkle_cli_parse(int argc, char **argv, TwinkleDesktopOptions *opts) {
     if (!opts) return TWINKLE_CLI_ERROR;
     memset(opts, 0, sizeof(*opts));
+    opts->volume_percent = 100;
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -73,6 +75,15 @@ TwinkleCliStatus twinkle_cli_parse(int argc, char **argv, TwinkleDesktopOptions 
             opts->exe_path = argv[++i];
         } else if (strcmp(arg, "--sound-hdd") == 0 && i + 1 < argc) {
             opts->sound_hdd = argv[++i];
+        } else if (strcmp(arg, "--volume") == 0) {
+            const char *value = (i + 1 < argc) ? argv[++i] : "";
+            char *end = NULL;
+            long percent = strtol(value, &end, 10);
+            if (end == value || *end || percent < 0 || percent > 100) {
+                fprintf(stderr, "--volume expects an integer from 0 to 100\n");
+                return TWINKLE_CLI_ERROR;
+            }
+            opts->volume_percent = (int)percent;
         } else if (strcmp(arg, "--video-dir") == 0 && i + 1 < argc) {
             opts->video_dir = argv[++i];
             opts->no_video = false;
