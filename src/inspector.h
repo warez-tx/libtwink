@@ -100,8 +100,10 @@ static bool inspector_open(Inspector *view, const TwinkleDebugField *root,
     view->state = state;
     view->rows[0].field = root;
     view->count = 1;
-    if (!SDL_CreateWindowAndRenderer("State inspector", 720, 690,
-                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY,
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN |
+                            SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                            (SDL_GetWindowFlags(game) & SDL_WINDOW_ALWAYS_ON_TOP);
+    if (!SDL_CreateWindowAndRenderer("State inspector", 720, 690, flags,
                                      &view->window, &view->renderer)) {
         inspector_close(view);
         return false;

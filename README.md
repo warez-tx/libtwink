@@ -65,6 +65,8 @@ or `NULL` for the raw number. Values outside `int64_t` remain numeric.
 Only visible rows are sampled on the SDL thread at 10 Hz. Freeze copies
 the object once without pausing the game. Escape closes the focused window.
 Drag either divider in the Field / Type / Value header to resize the columns.
+Combine `--debug` and `--float` to keep both the game and the inspector
+above ordinary windows.
 
 The Make and CMake desktop builds detect FreeType. For ports building
 `desktop.c` directly, define `TWINKLE_WITH_FREETYPE` and link `freetype2`

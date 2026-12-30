@@ -161,7 +161,7 @@ static void test_range_and_snapshot(void) {
 
 typedef struct TestRun {
     int ticks;
-    bool debug;
+    bool debug, floating;
     SDL_WindowID game, inspector;
 } TestRun;
 
@@ -180,6 +180,8 @@ static void step(void *userdata, uint32_t keys, TwinkleFrame *frame) {
     case 0:
         assert(count == 1 + run->debug);
         for (int i = 0; i < count; ++i) {
+            assert(((SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_ALWAYS_ON_TOP) != 0) ==
+                   run->floating);
             if (!strcmp(SDL_GetWindowTitle(windows[i]), "game"))
                 run->game = SDL_GetWindowID(windows[i]);
             else run->inspector = SDL_GetWindowID(windows[i]);
@@ -228,9 +230,9 @@ int main(void) {
     test_character_values();
     test_narrow_labels();
     test_range_and_snapshot();
-    char *args[] = {"test", "--marquee", "--debug", "--smooth-notes"};
-    for (int argc = 2; argc <= 4; ++argc) {
-        TestRun run = {.debug = argc >= 3};
+    char *args[] = {"test", "--marquee", "--debug", "--smooth-notes", "--float"};
+    for (int argc = 2; argc <= 5; ++argc) {
+        TestRun run = {.debug = argc >= 3, .floating = argc >= 5};
         TwinkleDesktopApp app = {
             .window_title = "game", .step = step, .render = render, .render_layer = layer,
             .debug_root = &root, .debug_state = data, .userdata = &run, .audio_tick = audio
